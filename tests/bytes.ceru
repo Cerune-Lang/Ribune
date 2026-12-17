@@ -11,15 +11,17 @@ fn offset(borrow code: [u8], at: i64) -> i64 {
     return n;
 }
 
-fn instruction(borrow code: [u8], at: i64, op: isa::Instruction) -> bool {
+// Return the next byte, or -1 on a mismatch. A stack offset may occupy one or four bytes.
+fn instruction(borrow code: [u8], at: i64, op: isa::Instruction) -> i64 {
+    if at < 0 { return -1; }
     match isa::encode(op) {
-        isa::Encoding::InvalidRegister { number: id } => { return false; },
+        isa::Encoding::InvalidRegister { number: id } => { return -1; },
         isa::Encoding::Bytes { data: expected } => {
-            if at + array_len(expected) > array_len(code) { return false; }
+            if at + array_len(expected) > array_len(code) { return -1; }
             for (mut i: = 0; i < array_len(expected); i = i + 1) {
-                if code[at + i] != expected[i] { return false; }
+                if code[at + i] != expected[i] { return -1; }
             }
-            return true;
+            return at + array_len(expected);
         },
     }
 }
@@ -39,35 +41,76 @@ fn relative(borrow code: [u8], field: i64, width: i64, target: i64) -> bool {
     }
 }
 
-fn check(op: parser::Instruction, borrow code: [u8], at: i64, target: i64) -> bool {
-    if at >= array_len(code) { return false; }
-    mut arithmetic: = isa::Instruction::Add64 { src: 10u8, dst: 0u8 };
-    match op.action {
-        parser::Action::Load {} => {
-            return instruction(borrow code, at, isa::Instruction::MovAbs64 { value: u64(op.value), dst: 0u8 });
+fn load(input: parser::Operand, register: u8) -> isa::Instruction {
+    match input {
+        parser::Operand::Literal { value: value } => {
+            return isa::Instruction::MovAbs64 { value: u64(value), dst: register };
         },
-        parser::Action::Print {} => {
-            return code[at] == 232 && relative(borrow code, at + 1, 4, target);
+        parser::Operand::Local { slot: slot } => {
+            return isa::Instruction::Load64 { base: 4u8, displacement: i32(32 + 8 * slot), dst: register };
         },
-        parser::Action::Add {} => {},
-        parser::Action::Subtract {} => { arithmetic = isa::Instruction::Sub64 { src: 10u8, dst: 0u8 }; },
     }
-    load: = isa::Instruction::MovAbs64 { value: u64(op.value), dst: 10u8 };
-    if !instruction(borrow code, at, load)
-        || !instruction(borrow code, at + 10, arithmetic) { return false; }
-    jump: = at + 13;
-    if jump + 2 > array_len(code) { return false; }
+}
+
+fn arithmetic(borrow code: [u8], at: i64, target: i64, input: parser::Operand, op: isa::Instruction) -> bool {
+    next: = instruction(borrow code, at, load(input, 10u8));
+    jump: = instruction(borrow code, next, op);
+    if jump < 0 || jump + 2 > array_len(code) { return false; }
     if code[jump] == 112 { return relative(borrow code, jump + 1, 1, target); }
     return code[jump] == 15 && code[jump + 1] == 128 && relative(borrow code, jump + 2, 4, target);
 }
 
-fn main() -> void {
-    program: = parser::parse(fs::read_text("harbour.ceru", 16384));
-    data: = binary::read_bytes("probe.bin", 16384);
+fn check(op: parser::Instruction, borrow code: [u8], at: i64, target: i64) -> bool {
+    if at >= array_len(code) { return false; }
+    match op.action {
+        parser::Action::Load { input: input } => {
+            return target == 0 && instruction(borrow code, at, load(input, 0u8)) >= 0;
+        },
+        parser::Action::Store { slot: slot } => {
+            store: = isa::Instruction::Store64 { src: 0u8, base: 4u8, displacement: i32(32 + 8 * slot) };
+            return target == 0 && instruction(borrow code, at, store) >= 0;
+        },
+        parser::Action::Print {} => {
+            return code[at] == 232 && relative(borrow code, at + 1, 4, target);
+        },
+        parser::Action::Add { input: input } => {
+            return arithmetic(borrow code, at, target, input, isa::Instruction::Add64 { src: 10u8, dst: 0u8 });
+        },
+        parser::Action::Subtract { input: input } => {
+            return arithmetic(borrow code, at, target, input, isa::Instruction::Sub64 { src: 10u8, dst: 0u8 });
+        },
+    }
+}
+
+// Called only after check. Flip an immediate, a stack displacement, an opcode or a branch target.
+fn mutation(op: parser::Instruction, borrow code: [u8], at: i64) -> i64 {
+    match op.action {
+        parser::Action::Load { input: input } => {
+            match input {
+                parser::Operand::Literal { value: value } => { return at + 2; },
+                parser::Operand::Local { slot: slot } => { return at + 4; },
+            }
+        },
+        parser::Action::Store { slot: slot } => { return at + 4; },
+        parser::Action::Print {} => { return at + 1; },
+        parser::Action::Add { input: input } => {
+            jump: = instruction(borrow code, at, load(input, 10u8)) + 3;
+            if code[jump] == 15 { return jump + 2; }
+            return jump + 1;
+        },
+        parser::Action::Subtract { input: input } => {
+            return instruction(borrow code, at, load(input, 10u8)) + 1;
+        },
+    }
+}
+
+fn verify(name: string, file: string, expected: i64) -> string {
+    program: = parser::parse(fs::read_text(concat(name, ".ceru"), 16384));
+    data: = binary::read_bytes(file, 16384);
     count: = array_len(program.code);
     table: = array_len(data) - 8 * count;
-    if program.error != "" || count != 7 || table <= 0 { print("invalid probe"); return; }
-    mut report: = "source-start source-end instruction target\n";
+    if program.error != "" || count != expected || table <= 0 { print("invalid probe"); return ""; }
+    mut report: = concat(name, "\nsource-start source-end instruction target\n");
     mut previous: = -1;
     mut trial: [u8] = data;
     for (mut i: = 0; i < count; i = i + 1) {
@@ -77,24 +120,15 @@ fn main() -> void {
         print([op.start, op.end, at, target]);
         if at <= previous || !check(op, borrow data[0..table], at, target) {
             print("machine code mismatch");
-            return;
+            return "";
         }
         // Check one corrupted byte per source operation on a private copy.
-        mut change: = at;
-        match op.action {
-            parser::Action::Load {} => { change = at + 2; },
-            parser::Action::Print {} => { change = at + 1; },
-            parser::Action::Add {} => {
-                change = at + 14;
-                if data[at + 13] == 15 { change = change + 1; }
-            },
-            parser::Action::Subtract {} => { change = at + 11; },
-        }
+        change: = mutation(op, borrow data[0..table], at);
         trial[change] = data[change] ^ 1;
         if check(op, borrow trial[0..table], at, target) {
             print("missed mutation at byte");
             print(change);
-            return;
+            return "";
         }
         trial[change] = data[change];
         for (field: i64 in [op.start, op.end, at]) {
@@ -103,5 +137,12 @@ fn main() -> void {
         report = concat(report, concat(x64::decimal(target), "\n"));
         previous = at;
     }
-    fs::write_new("bytes-ok.txt", report, 1024);
+    return report;
+}
+
+fn main() -> void {
+    harbour: = verify("harbour", "probe.bin", 7);
+    locals: = verify("locals", "locals-probe.bin", 52);
+    if harbour == "" || locals == "" { return; }
+    fs::write_new("bytes-ok.txt", concat(harbour, locals), 4096);
 }

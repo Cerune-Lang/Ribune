@@ -39,7 +39,7 @@ jobs:
           GIT_CONFIG_VALUE_0: "false"
         with:
           repository: Cerune-Lang/Sashimi
-          ref: 23bd5c67a4e8ba0d3b9ab10f0c7392679810ade6
+          ref: c057d38b941e9774f097c12b8ac544ef24777194
           path: target/Sashimi
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -75,13 +75,15 @@ jobs:
           cerune run tests/configure.ceru --file-root stage1 -- ${{ matrix.triple }}
           "${{ github.workspace }}" "${{ steps.kit.outputs.cerune }}" "${{ github.workspace }}/stage1"
           "${{ steps.kit.outputs.kit }}/process-runtime/bin/cerune-process-supervisor"
-      - name: Check five routes and six rejected inputs
+      - name: Check five routes and thirteen rejected inputs
         run: >-
           cerune run-vm tests/compile.ceru --file-root stage1 --process-config stage1/compile.json
           -- ${{ matrix.triple }} "${{ github.workspace }}/stage1"
       # Use ELF only to extract the bytes of the unlinked probe on both hosts.
       - run: clang --target=x86_64-unknown-linux-gnu -c stage1/probe.s -o stage1/probe.o
       - run: ${{ matrix.objcopy }} -O binary --only-section=.text stage1/probe.o stage1/probe.bin
+      - run: clang --target=x86_64-unknown-linux-gnu -c stage1/locals-probe.s -o stage1/locals-probe.o
+      - run: ${{ matrix.objcopy }} -O binary --only-section=.text stage1/locals-probe.o stage1/locals-probe.bin
       - name: Compare Clang bytes with the Cerune libraries
         run: cerune project run bytes --manifest Cerune.bytes.toml --allow-read . --file-root stage1
       - uses: actions/upload-artifact@v7
@@ -94,6 +96,8 @@ jobs:
       - run: clang --target=${{ matrix.triple }} stage1/full-native.s -o stage1/full${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/overflow-native.s -o stage1/overflow${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/underflow-native.s -o stage1/underflow${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/locals-native.s -o stage1/locals${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/assign-native.s -o stage1/assign${{ matrix.suffix }}
       - name: Compare output and failures with Cerune
         run: >-
           cerune run-vm tests/execute.ceru --file-root stage1 --process-config stage1/execute.json

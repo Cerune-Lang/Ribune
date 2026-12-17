@@ -31,7 +31,7 @@ fn contains(text: string, part: string) -> bool {
 
 // Clang resolves these label differences after choosing short or near jumps.
 // Append them only to the unlinked probe. Each operation gets two u32 offsets.
-fn probe(source: string, native: string) -> void {
+fn probe(file: string, source: string, native: string) -> void {
     program: = parser::parse(source);
     // Linux finishes in .note.GNU-stack. Keep the offset table beside the code.
     mut text: = concat(native, ".text\n");
@@ -40,14 +40,15 @@ fn probe(source: string, native: string) -> void {
         text = concat(text, concat(".long .Lrb", concat(label, " - main, ")));
         mut target: = "main";
         match program.code[i].action {
-            parser::Action::Load {} => {},
-            parser::Action::Add {} => { target = concat(".Loverflow", label); },
-            parser::Action::Subtract {} => { target = concat(".Loverflow", label); },
+            parser::Action::Load { input: input } => {},
+            parser::Action::Store { slot: slot } => {},
+            parser::Action::Add { input: input } => { target = concat(".Loverflow", label); },
+            parser::Action::Subtract { input: input } => { target = concat(".Loverflow", label); },
             parser::Action::Print {} => { target = "rb_print"; },
         }
         text = concat(text, concat(target, " - main\n"));
     }
-    fs::write_new("probe.s", text, 16384);
+    fs::write_new(file, text, 16384);
 }
 
 fn check(name: string, source: string, instructions: string, reason: string) -> bool {
@@ -82,11 +83,16 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
     }
     if name == "harbour" {
         if !contains(native, "# rb 1 bytes=40..46\n") { return false; }
-        probe(source, native);
+        probe("probe.s", source, native);
         retry: = compile("native", file, "harbour-native.s");
         if retry.exit != 1 || retry.out != "" || fs::read_text("harbour-native.s", 131072) != native {
             return false;
         }
+    }
+    if name == "locals" {
+        if !contains(native, "# rb local=0 name-bytes=8..13 rsp+32\n")
+            || !contains(native, "movq 128(%rsp), %r10\n") { return false; }
+        probe("locals-probe.s", source, native);
     }
     print(name);
     return true;
@@ -97,18 +103,33 @@ fn main() -> void {
     if !check("limits", "// .globl injected_label\nprint(0);print(9223372036854775807);print(0-9223372036854775807-1);", "8", "") { return; }
     if !check("overflow", "print(7);\nprint(9223372036854775807 + 1);\n", "5", "") { return; }
     if !check("underflow", "// 波\r\nprint(12);\r\nprint(0-9223372036854775807-2);print(99);", "8", "") { return; }
+    // Slot 12 starts at rsp+128, the first slot requiring a four-byte displacement.
+    mut locals: = "let mut ships: i64 = 15;initial: = ships;ships = ships + 5;saved: infer = ships;ships = ships - 3;print(ships);print(saved);print(initial);print(ships - saved);";
+    for (mut i: = 0; i < 9; i = i + 1) {
+        locals = concat(locals, concat("n", concat(x64::decimal(i), ": = 2;")));
+    }
+    locals = concat(locals, "let mut let: = n8;let = let + ships;print(let);ships = ships + let - ships;print(ships);");
+    if !check("locals", locals, "52", "") { return; }
+    if !check("assign", "// 港\nmut n: i64 = 9223372036854775807;\nprint(n);\nn = n + 1;\nprint(3);\n", "9", "") { return; }
     mut full: = "";
     for (mut i: = 0; i < 128; i = i + 1) { full = concat(full, "print(1);"); }
     if !check("full", full, "256", "") { return; }
     if !check("capacity", concat(full, "print(1);"), "", "instruction-limit byte=1158") { return; }
-    if !check("empty", "", "", "expected-print byte=0") { return; }
-    if !check("incomplete", "print(8);print(1+);", "", "expected-integer byte=17") { return; }
+    if !check("empty", "", "", "expected-statement byte=0") { return; }
+    if !check("incomplete", "print(8);print(1+);", "", "expected-operand byte=17") { return; }
     if !check("range", "print(9223372036854775808);", "", "literal-out-of-range byte=6") { return; }
-    if !check("trailing", "print(1);.text", "", "expected-print byte=9") { return; }
+    if !check("trailing", "print(1);.text", "", "expected-name byte=9") { return; }
     if !check("unsupported", "print(1*2);", "", "expected-operator-or-close-paren byte=7") { return; }
+    if !check("duplicate", "x: = 1;x: = 2;", "", "duplicate-binding byte=7") { return; }
+    if !check("self", "mut x: = x;", "", "unknown-binding byte=9") { return; }
+    if !check("immutable", "x: = 1;x = 2;", "", "immutable-binding byte=7") { return; }
+    if !check("type", "x: bool = 1;", "", "expected-i64-or-infer byte=3") { return; }
+    if !check("colon", "mut x = 2;", "", "expected-colon byte=6") { return; }
+    if !check("forward", "x: = y;y: = 2;", "", "unknown-binding byte=5") { return; }
+    if !check("keyword", "if: = 5;", "", "expected-name byte=0") { return; }
     missing: = test::run("stage1", array_repeat::<string>("", 0));
     bad: = test::run("stage1", array_copy(["host"]));
     if missing.exit != 0 || missing.out != "ribune-v1 error expected-target\n" { return; }
     if bad.exit != 0 || bad.out != "ribune-v1 error invalid-target\n" { return; }
-    fs::write_new("compiled.txt", "5 routes, 5 programs, 6 rejections\n", 128);
+    fs::write_new("compiled.txt", test::summary(), 128);
 }
