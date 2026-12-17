@@ -1,0 +1,8 @@
+schema = 1
+
+[tests.parser]
+target = "parser-test"
+routes = ["hir", "mir", "ssa", "vm"]
+[tests.parser.expect]
+termination = "normal"
+stdout = "4\n15\n5\n12\nexpected-integer\nexpected-semicolon\nliteral-out-of-range\n0\n"

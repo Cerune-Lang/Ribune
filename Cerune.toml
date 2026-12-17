@@ -1,0 +1,16 @@
+schema = 1
+
+[project]
+name = "ribune"
+run-permissions = true
+
+[sources]
+roots = ["src", "tests"]
+
+[targets.ribune]
+kind = "application"
+entry = "src/main.ceru"
+
+[targets.parser-test]
+kind = "test"
+entry = "tests/parser.ceru"

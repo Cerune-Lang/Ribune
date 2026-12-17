@@ -1,0 +1,60 @@
+import "parser.ceru" as p;
+import "runtime.ceru" as rt;
+import "std:string" as str;
+
+// Only nonnegative, parsed values and generated offsets reach the assembler.
+pub fn decimal(n: i64) -> string {
+    mut digits: [u8] = array_repeat::<u8>(0u8, 19);
+    mut pos: = 19;
+    mut value: = n;
+    while true {
+        pos = pos - 1;
+        digits[pos] = u8(48 + value % 10);
+        value = value / 10;
+        if value == 0 { break; }
+    }
+    return str::from_utf8(array_copy_range(digits, pos, 19));
+}
+
+fn span(op: p::Instruction) -> string {
+    return concat(decimal(op.start), concat("..", decimal(op.end)));
+}
+
+fn overflow(label: string, bytes: string) -> string {
+    message: = concat("ribune-v1 integer-overflow bytes=", bytes);
+    mut code: = concat(".Loverflow", concat(label, ":\n  leaq .Lmsg"));
+    code = concat(code, concat(label, "(%rip), %r8\n  movl $"));
+    code = concat(code, concat(decimal(byte_len(message) + 1), ", %r9d\n  movl $2, %r10d\n"));
+    code = concat(code, "  call rb_send\n  jmp .Lfail\n.Lmsg");
+    code = concat(code, concat(label, ":\n  .ascii \""));
+    return concat(code, concat(message, "\\n\"\n"));
+}
+
+pub fn emit(program: p::Program, windows: bool) -> string {
+    if program.error != "" { return ""; }
+    mut text: = rt::entry(windows);
+    mut errors: = "";
+    for (mut i: = 0; i < array_len(program.code); i = i + 1) {
+        op: = program.code[i];
+        label: = decimal(i);
+        bytes: = span(op);
+        text = concat(text, concat("# rb ", concat(label, concat(" bytes=", concat(bytes, "\n")))));
+        mut arithmetic: = "";
+        match op.action {
+            p::Action::Load {} => {
+                text = concat(text, concat("  movabsq $", concat(decimal(op.value), ", %rax\n")));
+            },
+            p::Action::Add {} => { arithmetic = "addq"; },
+            p::Action::Subtract {} => { arithmetic = "subq"; },
+            p::Action::Print {} => {
+                text = concat(text, "  call rb_print\n  testl %eax, %eax\n  jne .Lfail\n");
+            },
+        }
+        if arithmetic != "" {
+            text = concat(text, concat("  movabsq $", concat(decimal(op.value), ", %r10\n  ")));
+            text = concat(text, concat(arithmetic, concat(" %r10, %rax\n  jo .Loverflow", concat(label, "\n"))));
+            errors = concat(errors, overflow(label, bytes));
+        }
+    }
+    return concat(concat(text, rt::finish()), concat(errors, rt::runtime(windows)));
+}

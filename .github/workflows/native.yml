@@ -1,0 +1,36 @@
+name: Native comparison
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            triple: x86_64-unknown-linux-gnu
+          - os: windows-2025
+            triple: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: Cerune-Lang/setup-cerune@664badd0a1afaf8ac2e21f21433e4808cb8a173f
+        with:
+          version: '0.11.0'
+      - run: python scripts/check_native.py --target ${{ matrix.triple }} --out target/check
+      - uses: actions/upload-artifact@v7
+        with:
+          name: results-${{ matrix.triple }}
+          path: target/check/results.json
+          if-no-files-found: error

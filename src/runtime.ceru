@@ -1,0 +1,44 @@
+// Both ABIs enter a function with rsp % 16 == 8. Every call has 32 bytes
+// of outgoing space, including the Windows home area.
+pub fn entry(windows: bool) -> string {
+    mut code: = ".text\n.globl main\nmain:\n  subq $40, %rsp\n";
+    if windows {
+        // Keep LF on both redirected streams. The descriptor mode is process-local.
+        code = concat(code, "  movl $1, %ecx\n  movl $32768, %edx\n  call _setmode\n  cmpl $-1, %eax\n  je .Lfail\n");
+        code = concat(code, "  movl $2, %ecx\n  movl $32768, %edx\n  call _setmode\n  cmpl $-1, %eax\n  je .Lfail\n");
+    }
+    return code;
+}
+
+pub fn finish() -> string {
+    return "  xorl %eax, %eax\n.Lreturn:\n  addq $40, %rsp\n  retq\n.Lfail:\n  movl $1, %eax\n  jmp .Lreturn\n";
+}
+
+// rb_print receives an i64 in rax. Negating INT64_MIN leaves its unsigned
+// magnitude. Unsigned division extracts the digits even in that case.
+fn printer() -> string {
+    mut code: = "rb_print:\n  subq $88, %rsp\n  leaq 79(%rsp), %r8\n  movb $10, (%r8)\n";
+    code = concat(code, "  movq %rax, %r11\n  testq %rax, %rax\n  jns .Ldigits\n  negq %rax\n");
+    code = concat(code, ".Ldigits:\n  movq $10, %r10\n.Lnext:\n  xorl %edx, %edx\n  divq %r10\n");
+    code = concat(code, "  addb $48, %dl\n  decq %r8\n  movb %dl, (%r8)\n  testq %rax, %rax\n  jne .Lnext\n");
+    code = concat(code, "  testq %r11, %r11\n  jns .Lline\n  decq %r8\n  movb $45, (%r8)\n");
+    code = concat(code, ".Lline:\n  leaq 80(%rsp), %r9\n  subq %r8, %r9\n  movl $1, %r10d\n");
+    return concat(code, "  call rb_send\n  addq $88, %rsp\n  retq\n");
+}
+
+// rb_send receives (pointer, byte count, descriptor) in (r8, r9, r10d).
+// Preserve the unconsumed suffix across a short write.
+pub fn runtime(windows: bool) -> string {
+    mut code: = concat(printer(), "rb_send:\n  subq $56, %rsp\n");
+    code = concat(code, "  movq %r8, 32(%rsp)\n  movq %r9, 40(%rsp)\n  movl %r10d, 48(%rsp)\n.Lwrite:\n");
+    if windows {
+        code = concat(code, "  movl 48(%rsp), %ecx\n  movq 32(%rsp), %rdx\n  movl 40(%rsp), %r8d\n  call _write\n  cltq\n");
+    } else {
+        code = concat(code, "  movl 48(%rsp), %edi\n  movq 32(%rsp), %rsi\n  movq 40(%rsp), %rdx\n  call write\n");
+    }
+    code = concat(code, "  testq %rax, %rax\n  jle .Lio\n  cmpq 40(%rsp), %rax\n  ja .Lio\n");
+    code = concat(code, "  addq %rax, 32(%rsp)\n  subq %rax, 40(%rsp)\n  jne .Lwrite\n  xorl %eax, %eax\n");
+    code = concat(code, ".Ldone:\n  addq $56, %rsp\n  retq\n.Lio:\n  movl $1, %eax\n  jmp .Ldone\n");
+    if !windows { code = concat(code, ".section .note.GNU-stack,\"\",@progbits\n"); }
+    return code;
+}

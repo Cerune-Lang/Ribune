@@ -1,0 +1,13 @@
+import "../src/parser.ceru" as parser;
+
+fn main() -> void {
+    parsed: = parser::parse("print(15+5-3);");
+    print(array_len(parsed.code));
+    print(parsed.code[0].value);
+    print(parsed.code[1].value);
+    print(parsed.code[2].end);
+    print(parser::parse("print(1+);").error);
+    print(parser::parse("print(7)").error);
+    print(parser::parse("print(9223372036854775808);").error);
+    print(array_len(parser::parse("print(4);bad").code));
+}
