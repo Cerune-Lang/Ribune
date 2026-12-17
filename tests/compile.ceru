@@ -33,7 +33,8 @@ fn contains(text: string, part: string) -> bool {
 // Append them only to the unlinked probe. Each operation gets two u32 offsets.
 fn probe(source: string, native: string) -> void {
     program: = parser::parse(source);
-    mut text: = native;
+    // Linux finishes in .note.GNU-stack. Keep the offset table beside the code.
+    mut text: = concat(native, ".text\n");
     for (mut i: = 0; i < array_len(program.code); i = i + 1) {
         label: = x64::decimal(i);
         text = concat(text, concat(".long .Lrb", concat(label, " - main, ")));

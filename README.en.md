@@ -69,15 +69,15 @@ The [overflow example](examples/overflow.ceru) prints `7`, writes `ribune-v1 int
 
 ## Trace machine code back to an expression
 
-The [byte comparison project](Cerune.bytes.toml) checks seven operations from the harbour example with the Cerune libraries from [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/23bd5c67a4e8ba0d3b9ab10f0c7392679810ade6) and [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/05762cedfa37a1c550d732c2ab67402fcac12676). Here is one row from the `instruction-offsets-…` CI artifact on Windows.
+The [byte comparison project](Cerune.bytes.toml) checks seven operations from the harbour example with the Cerune libraries from [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/23bd5c67a4e8ba0d3b9ab10f0c7392679810ade6) and [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/05762cedfa37a1c550d732c2ab67402fcac12676). Compare the same expression in the `instruction-offsets-…` CI artifacts for the two targets.
 
 ```text
-Source span   Expression     Offset from main    Overflow target
-   40..46       15 + 5       54                  145
-                              └─ movabsq → addq → jo
+Target     Source span   Expression    Offset from main   Overflow target
+Linux         40..46       15 + 5            14                105
+Windows       40..46       15 + 5            54                145
 ```
 
-Source spans count UTF-8 bytes. Machine offsets depend on the target and instruction lengths. The target column shows the print routine for a call and zero for a load.
+Source spans count UTF-8 bytes. On Windows, the instructions that disable output newline translation take 40 bytes before the expression in this example. The target column shows the print routine for a call and zero for a load.
 
 1. [The probe](tests/compile.ceru) appends label differences to a copy of the generated assembly. Clang resolves the offsets. Both hosts use ELF to extract the probe's `.text` bytes. The executable uses the original assembly.
 2. [The checker](tests/bytes.ceru) parses the source, asks Sashimi for the moves and arithmetic instructions, and uses Symnexa to calculate relative branch and call displacements. Short branches must also fit in a signed byte.

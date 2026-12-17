@@ -69,15 +69,15 @@ Windows は `x86_64-pc-windows-msvc` を指定します。生成したコンパ�
 
 ## 機械語から元の式をたどる
 
-[検証用プロジェクト](Cerune.bytes.toml) では、港の例の7命令を [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/23bd5c67a4e8ba0d3b9ab10f0c7392679810ade6) と [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/05762cedfa37a1c550d732c2ab67402fcac12676) の Cerune 製ライブラリで照合します。CI の `instruction-offsets-…` にある表の読み方を、Windows の計測例で示します。
+[検証用プロジェクト](Cerune.bytes.toml) では、港の例の7命令を [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/23bd5c67a4e8ba0d3b9ab10f0c7392679810ade6) と [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/05762cedfa37a1c550d732c2ab67402fcac12676) の Cerune 製ライブラリで照合します。CI の `instruction-offsets-…` にある表から、同じ式を2つのOS向けにコンパイルした結果を見てみましょう。
 
 ```text
-ソースの範囲    式          main からの位置     桁あふれ時の移動先
-   40..46       15 + 5       54                 145
-                              └─ movabsq → addq → jo
+対象       ソースの範囲   式        main からの位置   桁あふれ時の移動先
+Linux       40..46       15 + 5         14                105
+Windows     40..46       15 + 5         54                145
 ```
 
-ソース位置は UTF-8 のバイト数で数えます。機械語の位置は対象OSや命令の長さによって変わります。移動先の欄は、表示なら出力関数、整数の読込みなら0です。
+ソース位置は UTF-8 のバイト数で数えます。Windows では式の前に出力の改行変換を切る命令が入り、この例では機械語の位置が40バイト後ろにずれます。移動先の欄は、表示なら出力関数、整数の読込みなら0です。
 
 1. [検査用のコピー](tests/compile.ceru) の末尾に、Clang が計算する命令と移動先の位置を付けます。両OSで同じ手順で取り出せるよう、このコピーは ELF の `.text` として読みます。実行ファイルには元のアセンブリを使います。
 2. [照合プログラム](tests/bytes.ceru) が元の式を読み、Sashimi で即値と加減算の機械語を作り、Symnexa で分岐と呼出しの変位を計算します。短い分岐は符号付き8ビットに収まることも調べます。
