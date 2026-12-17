@@ -18,10 +18,12 @@ jobs:
           - os: ubuntu-24.04
             triple: x86_64-unknown-linux-gnu
             linker: /usr/bin/clang
+            objcopy: objcopy
             suffix: ""
           - os: windows-2025
             triple: x86_64-pc-windows-msvc
             linker: 'C:\Program Files\LLVM\bin\clang.exe'
+            objcopy: llvm-objcopy
             suffix: ".exe"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
@@ -29,6 +31,35 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # Cerune.lock checks the original file hashes on both hosts.
+      - uses: actions/checkout@v7
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: "false"
+        with:
+          repository: Cerune-Lang/Sashimi
+          ref: 23bd5c67a4e8ba0d3b9ab10f0c7392679810ade6
+          path: target/Sashimi
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Cerune.toml
+            /cerune/**/*.ceru
+      - uses: actions/checkout@v7
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: "false"
+        with:
+          repository: Cerune-Lang/Symnexa
+          ref: 05762cedfa37a1c550d732c2ab67402fcac12676
+          path: target/Symnexa
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Cerune.toml
+            /examples/pc32/**/*.ceru
       - id: kit
         uses: Cerune-Lang/setup-cerune@664badd0a1afaf8ac2e21f21433e4808cb8a173f
         with:
@@ -48,6 +79,16 @@ jobs:
         run: >-
           cerune run-vm tests/compile.ceru --file-root stage1 --process-config stage1/compile.json
           -- ${{ matrix.triple }} "${{ github.workspace }}/stage1"
+      # Use ELF only to extract the bytes of the unlinked probe on both hosts.
+      - run: clang --target=x86_64-unknown-linux-gnu -c stage1/probe.s -o stage1/probe.o
+      - run: ${{ matrix.objcopy }} -O binary --only-section=.text stage1/probe.o stage1/probe.bin
+      - name: Compare Clang bytes with the Cerune libraries
+        run: cerune project run bytes --manifest Cerune.bytes.toml --allow-read . --file-root stage1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: instruction-offsets-${{ matrix.triple }}
+          path: stage1/bytes-ok.txt
+          if-no-files-found: error
       - run: clang --target=${{ matrix.triple }} stage1/harbour-native.s -o stage1/harbour${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/limits-native.s -o stage1/limits${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/full-native.s -o stage1/full${{ matrix.suffix }}
