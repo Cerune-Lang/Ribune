@@ -6,6 +6,66 @@ Cerune で書いたコンパイラで、Cerune のソースを x86-64 の実行�
 
 [Ouroboros](https://github.com/Cerune-Lang/Cerune/issues/249) では、どのコンパイラがどの世代を作ったかを記録し、複数の経路で結果を照合します。Ribuné が作る Native 版は、その検証に使えるコンパイラの一つを目指します。
 
+## いま動く例
+
+[港の例](examples/harbour.ceru)では、船が15隻いる港に5隻が入り、3隻が出ます。2行目では、入港数と出港数の差を負の数で表示します。
+
+```cerune
+print(15 + 5 - 3);
+print(9 - 12);
+```
+
+```text
+Rust 版 Cerune v0.11.0 ── project build native ──▶ Ribuné（第1世代）
+                                                     │
+input.ceru ──▶ 式と文を読む ──▶ x86-64 命令を選ぶ ──▶ program.s
+                                                     │ Clang で組立て・リンク
+                                                     ▼
+                                                実行結果 17, -3
+```
+
+最初のビルドには Rust 版の配布バイナリを使います。生成した Ribuné が式の読取りから命令の選択までを行います。自分自身のソースをコンパイルする第2世代の検証は今後の課題です。
+
+## 動かす
+
+x86-64 の Windows（MSVC のリンク環境）または Linux（GNU）で、[Cerune v0.11.0](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.11.0) と Clang を用意します。以下は Linux の例です。毎回新しい作業フォルダを指定します。
+
+```sh
+target=x86_64-unknown-linux-gnu
+mkdir -p target/input
+cp examples/harbour.ceru target/input/input.ceru
+cerune project build native ribune --manifest Cerune.toml --allow-read . --target "$target" --linker "$(command -v clang)" -o target/stage1
+target/stage1/program --cerune-runtime-v1 --file-root target/input -- "$target"
+# ribune-v1 ok を確認してから次へ
+clang --target="$target" target/input/program.s -o target/harbour
+target/harbour
+```
+
+Windows では下の検証コマンドでビルドから実行まで確認できます。生成したコンパイラは `target/check/stage1/program.exe` です。
+
+| 環境 | 検証コマンド |
+| --- | --- |
+| Windows | `python scripts/check_native.py --target x86_64-pc-windows-msvc --out target/check` |
+| Linux | `python3 scripts/check_native.py --target x86_64-unknown-linux-gnu --out target/check` |
+
+[検証スクリプト](scripts/check_native.py)は Python 3 で各ツールを起動します。Native・HIR・MIR・SSA・VM で **Ribuné 自身**を実行し、同じターゲットのアセンブリがバイト単位で一致するか調べます。組立て後のプログラムを実行し、Rust 版の通常実行と出力・終了状態・停止理由・位置を比較します。結果と SHA-256 は `target/check/results.json` に残ります。
+
+## ソース位置をたどる
+
+| 場所 | 確認すること |
+| --- | --- |
+| [読取り](src/parser.ceru) | `print`、10進整数、左から順に計算する `+` と `-`。空白と `//` コメントを読み飛ばし、元の UTF-8 バイト位置を記録 |
+| [命令選択](src/x64.ceru) | `program.s` の `# rb 1 bytes=40..46` は港の例の `15 + 5`。直後の `addq` で加算し、`jo` で桁あふれを検出 |
+| [表示](src/runtime.ceru) | 符号付き64ビット整数を10進表記に変換。Windows の `_write` と Linux の `write` で短い書込みの残りを送る |
+
+[桁あふれの例](examples/overflow.ceru)は `7` を表示し、標準エラーに `ribune-v1 integer-overflow bytes=16..39` を書いて終了コード1で止まります。位置は先頭を0として、末尾のバイトを含まない範囲です。
+
+## 初版の範囲と次の段階
+
+- 読込みは `input.ceru`（UTF-8、16 KiB まで）、出力は新規の `program.s`（128 KiB まで）。整数リテラルは 0〜9223372036854775807。各リテラルと各表示を1命令と数え、最大256命令です。
+- 入力の誤りは `ribune-v1 error` と理由、該当するバイト位置で返します。コンパイラが結果を返したときの終了コードは成功・入力エラーともに0です。呼出し元は新しい作業フォルダで `ribune-v1 ok` と出力ファイルの両方を確認します。
+- 次は変数名と型、関数、分岐、反復を順に追加し、Ribuné 内の小さな関数から再コンパイルを試します。Ouroboros では世代管理、生成履歴、起動回数や時間の上限、比較経路の選択を扱います。
+
 ## ライセンス
 
 [MIT](LICENSE-MIT) または [Apache-2.0](LICENSE-APACHE) を選べます。

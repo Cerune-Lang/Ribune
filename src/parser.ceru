@@ -1,0 +1,109 @@
+// The accepted language is a sequence of print statements.
+// Offsets count UTF-8 bytes in the original source, including comments and CRLF.
+pub enum Action {
+    Load,
+    Add,
+    Subtract,
+    Print
+}
+
+pub type Instruction {
+    action: Action,
+    value: i64,
+    start: i64,
+    end: i64
+}
+
+pub type Program {
+    code: [Instruction],
+    error: string,
+    at: i64
+}
+
+fn item(action: Action, value: i64, start: i64, end: i64) -> Instruction {
+    return Instruction { action: action, value: value, start: start, end: end };
+}
+
+fn empty() -> [Instruction] {
+    return array_repeat::<Instruction>(item(Action::Load {}, 0, 0, 0), 0);
+}
+
+fn fail(reason: string, offset: i64) -> Program {
+    return Program { code: empty(), error: reason, at: offset };
+}
+
+fn peek(text: string, at: i64) -> i64 {
+    if at >= byte_len(text) { return -1; }
+    return i64(text[at]);
+}
+
+fn skip(text: string, from: i64) -> i64 {
+    mut pos: = from;
+    while pos < byte_len(text) {
+        c: = peek(text, pos);
+        if c == 32 || c == 9 || c == 10 || c == 12 || c == 13 {
+            pos = pos + 1;
+        } else {
+            if c != 47 || peek(text, pos + 1) != 47 { break; }
+            while pos < byte_len(text) && peek(text, pos) != 10 { pos = pos + 1; }
+        }
+    }
+    return pos;
+}
+
+fn keyword(text: string, at: i64) -> bool {
+    word: = "print";
+    if at + byte_len(word) > byte_len(text) { return false; }
+    for (mut k: = 0; k < byte_len(word); k = k + 1) {
+        if text[at + k] != word[k] { return false; }
+    }
+    return true;
+}
+
+pub fn parse(text: string) -> Program {
+    mut code: = empty();
+    array_reserve(code, 256);
+    mut pos: = skip(text, 0);
+    while pos < byte_len(text) {
+        statement: = pos;
+        if !keyword(text, pos) { return fail("expected-print", pos); }
+        pos = skip(text, pos + 5);
+        if peek(text, pos) != 40 { return fail("expected-open-paren", pos); }
+        pos = skip(text, pos + 1);
+        start: = pos;
+        mut action: Action = Action::Load {};
+        while true {
+            literal: = pos;
+            mut value: i64 = 0;
+            while pos < byte_len(text) {
+                digit: = peek(text, pos) - 48;
+                if digit < 0 || digit > 9 { break; }
+                if value > (9223372036854775807 - digit) / 10 {
+                    return fail("literal-out-of-range", literal);
+                }
+                value = value * 10 + digit;
+                pos = pos + 1;
+            }
+            if pos == literal { return fail("expected-integer", pos); }
+            if !array_try_push(code, item(action, value, start, pos)) {
+                return fail("instruction-limit", literal);
+            }
+            pos = skip(text, pos);
+            token: = peek(text, pos);
+            if token == 41 { break; }
+            if token == 43 { action = Action::Add {}; }
+            else if token == 45 { action = Action::Subtract {}; }
+            else { return fail("expected-operator-or-close-paren", pos); }
+            pos = skip(text, pos + 1);
+        }
+        pos = skip(text, pos + 1);
+        if peek(text, pos) != 59 { return fail("expected-semicolon", pos); }
+        output: = item(Action::Print {}, 0, statement, pos + 1);
+        if !array_try_push(code, output) {
+            return fail("instruction-limit", pos);
+        }
+        pos = skip(text, pos + 1);
+    }
+    if array_len(code) == 0 { return fail("expected-print", pos); }
+    return Program { code: code, error: "", at: pos };
+}

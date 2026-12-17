@@ -1,0 +1,28 @@
+import "std:env" as env;
+import "std:fs" as fs;
+import "parser.ceru" as parser;
+import "x64.ceru" as x64;
+
+fn main() -> void {
+    mut target: = "";
+    match env::arg(0) {
+        env::Argument::Value { text: name } => { target = name; },
+        env::Argument::Missing {} => {
+            print("ribune-v1 error expected-target");
+            return;
+        },
+    }
+    windows: = target == "x86_64-pc-windows-msvc";
+    if env::arg_count() != 1 || (!windows && target != "x86_64-unknown-linux-gnu") {
+        print("ribune-v1 error invalid-target");
+        return;
+    }
+    source: = fs::read_text("input.ceru", 16384);
+    program: = parser::parse(source);
+    if program.error != "" {
+        print(concat("ribune-v1 error ", concat(program.error, concat(" byte=", x64::decimal(program.at)))));
+        return;
+    }
+    fs::write_new("program.s", x64::emit(program, windows), 131072);
+    print(concat("ribune-v1 ok target=", concat(target, concat(" instructions=", x64::decimal(array_len(program.code))))));
+}
