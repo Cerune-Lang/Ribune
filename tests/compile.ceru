@@ -1,6 +1,7 @@
 import "std:fs" as fs;
 import "common.ceru" as test;
-import "../src/parser.ceru" as parser;
+import "../src/parser.ceru" as frontend;
+import "../src/model.ceru" as m;
 import "../src/x64.ceru" as x64;
 
 fn compile(route: string, source: string, output: string) -> test::Result {
@@ -32,19 +33,23 @@ fn contains(text: string, part: string) -> bool {
 // Clang resolves these label differences after choosing short or near jumps.
 // Append them only to the unlinked probe. Each operation gets two u32 offsets.
 fn probe(file: string, source: string, native: string) -> void {
-    program: = parser::parse(source);
+    program: = frontend::parse(source);
     // Linux finishes in .note.GNU-stack. Keep the offset table beside the code.
     mut text: = concat(native, ".text\n");
-    for (mut i: = 0; i < array_len(program.code); i = i + 1) {
+    for (mut i: = 0; i < array_len(program.entry.code); i = i + 1) {
         label: = x64::decimal(i);
         text = concat(text, concat(".long .Lrb", concat(label, " - main, ")));
         mut target: = "main";
-        match program.code[i].action {
-            parser::Action::Load { input: input } => {},
-            parser::Action::Store { slot: slot } => {},
-            parser::Action::Add { input: input } => { target = concat(".Loverflow", label); },
-            parser::Action::Subtract { input: input } => { target = concat(".Loverflow", label); },
-            parser::Action::Print {} => { target = "rb_print"; },
+        match program.entry.code[i].action {
+            m::Action::Load { input: input } => {},
+            m::Action::Store { slot: slot } => {},
+            m::Action::Add { input: input } => { target = concat(".Loverflow", label); },
+            m::Action::Subtract { input: input } => { target = concat(".Loverflow", label); },
+            m::Action::Call { id: id, first: first, count: argc } => { target = concat(".Lfn", x64::decimal(id)); },
+            m::Action::Multiply { input: input } => { return; },
+            m::Action::Divide { input: input } => { return; },
+            m::Action::Return {} => { return; },
+            m::Action::Print {} => { target = "rb_print"; },
         }
         text = concat(text, concat(target, " - main\n"));
     }
@@ -66,6 +71,7 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
             print(routes[i]);
             print(result.exit);
             print(result.out);
+            print(result.err);
             return false;
         }
         if reason != "" {
@@ -94,6 +100,10 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
             || !contains(native, "movq 128(%rsp), %r10\n") { return false; }
         probe("locals-probe.s", source, native);
     }
+    if name == "calls" {
+        if !contains(native, "# rb function=0 name-bytes=") { return false; }
+        probe("calls-probe.s", source, native);
+    }
     print(name);
     return true;
 }
@@ -111,15 +121,48 @@ fn main() -> void {
     locals = concat(locals, "let mut let: = n8;let = let + ships;print(let);ships = ships + let - ships;print(ships);");
     if !check("locals", locals, "52", "") { return; }
     if !check("assign", "// 港\nmut n: i64 = 9223372036854775807;\nprint(n);\nn = n + 1;\nprint(3);\n", "9", "") { return; }
+    // Compile the very functions that positioned the stack slots during this run.
+    layout: = test::run("reference", array_copy(["run", "tests/source.ceru", "--file-root", "src", "--", "layout.ceru"]));
+    if layout.exit != 0 || layout.err != "" { return; }
+    input: = concat(layout.out, "print(slot_offset(0));print(slot_offset(12));print(frame_size(0));print(frame_size(1));print(frame_size(2));print(frame_size(13));");
+    if !check("layout", input, "41", "") { return; }
+    calls: = test::run("reference", array_copy(["run", "tests/source.ceru", "--file-root", "examples", "--", "calls.ceru"]));
+    if calls.exit != 0 || calls.err != "" { return; }
+    if !check("calls", calls.out, "53", "") { return; }
+    if !check("divzero", "// 海\nprint(sum(ratio(7, 0), later()));\nfn sum(a: i64, b: i64) -> i64 { return a+b; }\nfn later() -> i64 { print(99); return 1; }\nfn ratio(n: i64, d: i64) -> i64 { print(n); return n / d; }\n", "22", "") { return; }
+    if !check("divmin", "fn ratio(n: i64, d: i64) -> i64 { return n / d; }\nprint(8);\nprint(ratio(0-9223372036854775807-1, 0-1));\n", "14", "") { return; }
+    if !check("mulmax", "fn twice(x: i64) -> i64 { print(x); return (x * 2); }\nprint(twice(9223372036854775807));\n", "9", "") { return; }
+    if !check("unknown", "print(f(1));", "", "unknown-function byte=6") { return; }
+    if !check("few", "fn f(a:i64)->i64{return a;}print(f());", "", "argument-count byte=35") { return; }
+    if !check("many", "fn f()->i64{return 1;}print(f(1));", "", "argument-count byte=30") { return; }
+    if !check("decl", "fn f()->i64{return 1;}fn f()->i64{return 2;}", "", "duplicate-function byte=25") { return; }
+    if !check("repeat", "fn f(x:i64,x:i64)->i64{return x;}", "", "duplicate-parameter byte=11") { return; }
+    if !check("beyond", "fn f(a:i64,b:i64,c:i64,d:i64,e:i64)->i64{return e;}", "", "parameter-limit byte=29") { return; }
+    if !check("capture", "x: = 1;fn f()->i64{return x;}", "", "unknown-binding byte=26") { return; }
+    if !check("shadow", "fn f(x:i64)->i64{x: = 0;return x;}", "", "duplicate-binding byte=17") { return; }
+    if !check("noreturn", "fn f()->i64{print(1);}", "", "missing-return byte=21") { return; }
+    if !check("after", "fn f()->i64{return 1;print(0);}", "", "after-return byte=21") { return; }
+    if !check("recursive", "fn a()->i64{return b();}fn b()->i64{return a();}", "", "recursive-call byte=43") { return; }
+    if !check("badtype", "fn f(n:bool)->i64{return n;}", "", "expected-i64 byte=7") { return; }
+    if !check("depth", "print((((((((((((((((((((((((((1))))))))))))))))))))))))));", "", "expression-depth byte=31") { return; }
+    if !check("broken", "fn f()->i64{return 1;", "", "expected-close-brace byte=21") { return; }
+    if !check("entry", "fn main()->i64{return 0;}", "", "explicit-main-unsupported byte=3") { return; }
+    if !check("badparam", "fn f(n:i64)->i64{n = 5;return n;}", "", "immutable-binding byte=17") { return; }
     mut full: = "";
     for (mut i: = 0; i < 128; i = i + 1) { full = concat(full, "print(1);"); }
     if !check("full", full, "256", "") { return; }
     if !check("capacity", concat(full, "print(1);"), "", "instruction-limit byte=1158") { return; }
+    if !check("sharedlimit", concat(full, "fn f()->i64{return 7;}"), "", "instruction-limit byte=1171") { return; }
+    // Each division needs two distinct failure messages. Even 256 operations
+    // can exceed the assembly file limit.
+    mut divisions: = "print(1";
+    for (mut i: = 0; i < 254; i = i + 1) { divisions = concat(divisions, "/1"); }
+    if !check("size", concat(divisions, ");"), "", "assembly-limit") { return; }
     if !check("empty", "", "", "expected-statement byte=0") { return; }
     if !check("incomplete", "print(8);print(1+);", "", "expected-operand byte=17") { return; }
     if !check("range", "print(9223372036854775808);", "", "literal-out-of-range byte=6") { return; }
     if !check("trailing", "print(1);.text", "", "expected-name byte=9") { return; }
-    if !check("unsupported", "print(1*2);", "", "expected-operator-or-close-paren byte=7") { return; }
+    if !check("unsupported", "print(1%2);", "", "expected-operator-or-close-paren byte=7") { return; }
     if !check("duplicate", "x: = 1;x: = 2;", "", "duplicate-binding byte=7") { return; }
     if !check("self", "mut x: = x;", "", "unknown-binding byte=9") { return; }
     if !check("immutable", "x: = 1;x = 2;", "", "immutable-binding byte=7") { return; }

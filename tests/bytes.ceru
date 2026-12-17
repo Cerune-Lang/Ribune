@@ -1,6 +1,8 @@
+import "std:env" as env;
 import "std:fs" as fs;
 import "std:fs::bytes" as binary;
-import "../src/parser.ceru" as parser;
+import "../src/parser.ceru" as frontend;
+import "../src/model.ceru" as m;
 import "../src/x64.ceru" as x64;
 import "pkg:assembler::x64" as isa;
 import "pkg:linker::pc32" as pc32;
@@ -41,18 +43,18 @@ fn relative(borrow code: [u8], field: i64, width: i64, target: i64) -> bool {
     }
 }
 
-fn load(input: parser::Operand, register: u8) -> isa::Instruction {
+fn load(input: m::Operand, register: u8) -> isa::Instruction {
     match input {
-        parser::Operand::Literal { value: value } => {
+        m::Operand::Literal { value: value } => {
             return isa::Instruction::MovAbs64 { value: u64(value), dst: register };
         },
-        parser::Operand::Local { slot: slot } => {
+        m::Operand::Local { slot: slot } => {
             return isa::Instruction::Load64 { base: 4u8, displacement: i32(32 + 8 * slot), dst: register };
         },
     }
 }
 
-fn arithmetic(borrow code: [u8], at: i64, target: i64, input: parser::Operand, op: isa::Instruction) -> bool {
+fn arithmetic(borrow code: [u8], at: i64, target: i64, input: m::Operand, op: isa::Instruction) -> bool {
     next: = instruction(borrow code, at, load(input, 10u8));
     jump: = instruction(borrow code, next, op);
     if jump < 0 || jump + 2 > array_len(code) { return false; }
@@ -60,54 +62,81 @@ fn arithmetic(borrow code: [u8], at: i64, target: i64, input: parser::Operand, o
     return code[jump] == 15 && code[jump + 1] == 128 && relative(borrow code, jump + 2, 4, target);
 }
 
-fn check(op: parser::Instruction, borrow code: [u8], at: i64, target: i64) -> bool {
+// Independently encode argument loads with Sashimi and locate the following call.
+fn call_at(borrow code: [u8], at: i64, first: i64, argc: i64, windows: bool) -> i64 {
+    win: = [1u8, 2u8, 8u8, 9u8];
+    sysv: = [7u8, 6u8, 2u8, 1u8];
+    mut next: = at;
+    for (mut j: = 0; j < argc; j = j + 1) {
+        mut reg: = sysv[j];
+        if windows { reg = win[j]; }
+        next = instruction(borrow code, next, load(m::Operand::Local { slot: first + j }, reg));
+        if next < 0 { return -1; }
+    }
+    return next;
+}
+
+fn check(op: m::Instruction, borrow code: [u8], at: i64, target: i64, windows: bool) -> bool {
     if at >= array_len(code) { return false; }
     match op.action {
-        parser::Action::Load { input: input } => {
+        m::Action::Load { input: input } => {
             return target == 0 && instruction(borrow code, at, load(input, 0u8)) >= 0;
         },
-        parser::Action::Store { slot: slot } => {
+        m::Action::Store { slot: slot } => {
             store: = isa::Instruction::Store64 { src: 0u8, base: 4u8, displacement: i32(32 + 8 * slot) };
             return target == 0 && instruction(borrow code, at, store) >= 0;
         },
-        parser::Action::Print {} => {
+        m::Action::Multiply { input: input } => { return false; },
+        m::Action::Divide { input: input } => { return false; },
+        m::Action::Return {} => { return false; },
+        m::Action::Call { id: id, first: first, count: argc } => {
+            pos: = call_at(borrow code, at, first, argc, windows);
+            return pos >= 0 && pos < array_len(code) && code[pos] == 232 && relative(borrow code, pos + 1, 4, target);
+        },
+        m::Action::Print {} => {
             return code[at] == 232 && relative(borrow code, at + 1, 4, target);
         },
-        parser::Action::Add { input: input } => {
+        m::Action::Add { input: input } => {
             return arithmetic(borrow code, at, target, input, isa::Instruction::Add64 { src: 10u8, dst: 0u8 });
         },
-        parser::Action::Subtract { input: input } => {
+        m::Action::Subtract { input: input } => {
             return arithmetic(borrow code, at, target, input, isa::Instruction::Sub64 { src: 10u8, dst: 0u8 });
         },
     }
 }
 
 // Called only after check. Flip an immediate, a stack displacement, an opcode or a branch target.
-fn mutation(op: parser::Instruction, borrow code: [u8], at: i64) -> i64 {
+fn mutation(op: m::Instruction, borrow code: [u8], at: i64, windows: bool) -> i64 {
     match op.action {
-        parser::Action::Load { input: input } => {
+        m::Action::Load { input: input } => {
             match input {
-                parser::Operand::Literal { value: value } => { return at + 2; },
-                parser::Operand::Local { slot: slot } => { return at + 4; },
+                m::Operand::Literal { value: value } => { return at + 2; },
+                m::Operand::Local { slot: slot } => { return at + 4; },
             }
         },
-        parser::Action::Store { slot: slot } => { return at + 4; },
-        parser::Action::Print {} => { return at + 1; },
-        parser::Action::Add { input: input } => {
+        m::Action::Store { slot: slot } => { return at + 4; },
+        m::Action::Multiply { input: input } => { return -1; },
+        m::Action::Divide { input: input } => { return -1; },
+        m::Action::Return {} => { return -1; },
+        m::Action::Call { id: id, first: first, count: argc } => {
+            return call_at(borrow code, at, first, argc, windows) + 1;
+        },
+        m::Action::Print {} => { return at + 1; },
+        m::Action::Add { input: input } => {
             jump: = instruction(borrow code, at, load(input, 10u8)) + 3;
             if code[jump] == 15 { return jump + 2; }
             return jump + 1;
         },
-        parser::Action::Subtract { input: input } => {
+        m::Action::Subtract { input: input } => {
             return instruction(borrow code, at, load(input, 10u8)) + 1;
         },
     }
 }
 
-fn verify(name: string, file: string, expected: i64) -> string {
-    program: = parser::parse(fs::read_text(concat(name, ".ceru"), 16384));
+fn verify(name: string, file: string, expected: i64, windows: bool) -> string {
+    program: = frontend::parse(fs::read_text(concat(name, ".ceru"), 16384));
     data: = binary::read_bytes(file, 16384);
-    count: = array_len(program.code);
+    count: = array_len(program.entry.code);
     table: = array_len(data) - 8 * count;
     if program.error != "" || count != expected || table <= 0 { print("invalid probe"); return ""; }
     mut report: = concat(name, "\nsource-start source-end instruction target\n");
@@ -116,16 +145,17 @@ fn verify(name: string, file: string, expected: i64) -> string {
     for (mut i: = 0; i < count; i = i + 1) {
         at: = offset(borrow data, table + i * 8);
         target: = offset(borrow data, table + i * 8 + 4);
-        op: = program.code[i];
+        op: = program.entry.code[i];
         print([op.start, op.end, at, target]);
-        if at <= previous || !check(op, borrow data[0..table], at, target) {
+        if at <= previous || !check(op, borrow data[0..table], at, target, windows) {
             print("machine code mismatch");
             return "";
         }
         // Check one corrupted byte per source operation on a private copy.
-        change: = mutation(op, borrow data[0..table], at);
+        change: = mutation(op, borrow data[0..table], at, windows);
+        if change < 0 || change >= table { return ""; }
         trial[change] = data[change] ^ 1;
-        if check(op, borrow trial[0..table], at, target) {
+        if check(op, borrow trial[0..table], at, target, windows) {
             print("missed mutation at byte");
             print(change);
             return "";
@@ -141,8 +171,17 @@ fn verify(name: string, file: string, expected: i64) -> string {
 }
 
 fn main() -> void {
-    harbour: = verify("harbour", "probe.bin", 7);
-    locals: = verify("locals", "locals-probe.bin", 52);
-    if harbour == "" || locals == "" { return; }
-    fs::write_new("bytes-ok.txt", concat(harbour, locals), 4096);
+    mut windows: = false;
+    match env::arg(0) {
+        env::Argument::Value { text: target } => {
+            windows = target == "x86_64-pc-windows-msvc";
+            if !windows && target != "x86_64-unknown-linux-gnu" { return; }
+        },
+        env::Argument::Missing {} => { return; },
+    }
+    harbour: = verify("harbour", "probe.bin", 7, windows);
+    locals: = verify("locals", "locals-probe.bin", 52, windows);
+    calls: = verify("calls", "calls-probe.bin", 32, windows);
+    if harbour == "" || locals == "" || calls == "" { return; }
+    fs::write_new("bytes-ok.txt", concat(harbour, concat(locals, calls)), 4096);
 }

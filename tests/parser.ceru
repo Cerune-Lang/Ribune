@@ -1,14 +1,15 @@
+import "../src/model.ceru" as m;
 import "../src/parser.ceru" as parser;
 
 fn main() -> void {
     parsed: = parser::parse("print(15+5-3);");
-    print(array_len(parsed.code));
-    print(parsed.code[0].start);
-    print(parsed.code[1].end);
-    print(parsed.code[2].end);
+    print(array_len(parsed.entry.code));
+    print(parsed.entry.code[0].start);
+    print(parsed.entry.code[1].end);
+    print(parsed.entry.code[2].end);
     vars: = parser::parse("let mut let: = 5;let = let + 1;_a2 // 港\n: infer = let;print(_a2);");
-    print(array_len(vars.code));
-    for (binding: parser::Binding in borrow vars.bindings) {
+    print(array_len(vars.entry.code));
+    for (binding: m::Binding in borrow vars.entry.bindings) {
         print(binding.name);
         print(binding.mutable);
         print(binding.start);
@@ -18,6 +19,17 @@ fn main() -> void {
     print(parser::parse("print(9223372036854775808);").error);
     rejected: = parser::parse("x: = 1;print(x);bad");
     print(rejected.error);
-    print(array_len(rejected.code));
-    print(array_len(rejected.bindings));
+    print(array_len(rejected.entry.code));
+    print(array_len(rejected.entry.bindings));
+    nested: = parser::parse("fn f(a:i64,b:i64,c:i64,d:i64)->i64{return a*1000+b*100+c*10+d;} print(f(1,f(0,0,0,2),3,f(0,0,0,4)));");
+    print(nested.count);
+    print(nested.entry.slots);
+    print(nested.functions[0].slots);
+    exact: = parser::parse("print(((((((((((((((((((((((((1)))))))))))))))))))))))));");
+    print(exact.count);
+    cycle: = parser::parse("fn f()->i64{return f();}print(1);");
+    print(cycle.error);
+    print(array_len(cycle.headers));
+    print(array_len(cycle.functions));
+    print(cycle.count);
 }

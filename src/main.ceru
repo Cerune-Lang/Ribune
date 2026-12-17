@@ -35,6 +35,11 @@ fn main() -> void {
         print(concat("ribune-v1 error ", concat(program.error, concat(" byte=", x64::decimal(program.at)))));
         return;
     }
-    fs::write_new(output, x64::emit(program, windows), 131072);
-    print(concat("ribune-v1 ok target=", concat(target, concat(" instructions=", x64::decimal(array_len(program.code))))));
+    assembly: = x64::emit(program, windows);
+    if byte_len(assembly) > 131072 {
+        print("ribune-v1 error assembly-limit");
+        return;
+    }
+    fs::write_new(output, assembly, 131072);
+    print(concat("ribune-v1 ok target=", concat(target, concat(" instructions=", x64::decimal(program.count)))));
 }

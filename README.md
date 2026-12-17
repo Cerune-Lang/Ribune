@@ -68,6 +68,38 @@ rsp+56   snapshot             –       –      20      20
 
 `program.s` の `# rb local=1 name-bytes=95..100 rsp+40` は、LF 改行の例で `ships` と書いた位置と、その値の保存先です。呼出し用にスタックの先頭32バイトを確保し、宣言順に8バイトずつ使います。各 `movq` の直前にある `# rb` から、値を読み書きした式や文をたどれます。
 
+## 自分の計算式をコンパイルする
+
+Ribuné は関数を呼ぶたびに、引数、変数、計算途中の値を置く場所をスタックに確保します。[実装で使う2関数](src/layout.ceru)を、そのまま Ribuné の入力にして動かせるようになりました。
+
+```cerune
+pub fn slot_offset(slot: i64) -> i64 {
+    return 32 + slot * 8;
+}
+
+pub fn frame_size(slots: i64) -> i64 {
+    return 40 + slots / 2 * 16;
+}
+```
+
+[試験](tests/compile.ceru)では実際のファイルに呼出しを追記します。13個の値を置くと、最後の値は `slot_offset(12)` で求めた `rsp+128` に入ります。`frame_size(13)` は呼出し用の32バイトを含めて136バイトを確保する計算です。
+
+[引数の評価順を確かめる例](examples/calls.ceru)では、下の式を実行します。
+
+```cerune
+saved: = 100;
+print(saved + join(mark(1), mark(seed()), mark(3), mark(4)));
+```
+
+`mark` は受け取った値を表示して返します。表示は左から順に `1 2 3 4`、次に `100 + 1234` の結果が `1334` です。先に求めた値はスタックに残し、全引数が揃った時点でレジスタに読み込みます。
+
+| 引数 | 1 | 2 | 3 | 4 |
+| --- | --- | --- | --- | --- |
+| Windows x64 | rcx | rdx | r8 | r9 |
+| Linux x86-64 | rdi | rsi | rdx | rcx |
+
+生成した関数は `rax` に結果を返します。演算に失敗したときは発生した式で理由と位置を一度だけ出力し、`edx` に 1 を入れて呼出し元へ戻ります。例えば第1引数でゼロ除算が起きると、第2引数にある表示処理の前で止まります。
+
 ## 検証の流れ
 
 [Windows と Linux の CI](.github/workflows/native.yml) は次の順で Cerune プログラムと Clang を起動します。
@@ -76,9 +108,9 @@ rsp+56   snapshot             –       –      20      20
 | --- | --- |
 | [パーサーのテスト](tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` で命令数・位置・エラーを4経路で照合 |
 | [実行先の登録](tests/configure.ceru) | 生成と実行に必要なコマンド、作業場所、時間と出力量の上限を指定 |
-| [命令の比較](tests/compile.ceru) | Native・HIR・MIR・SSA・VM で **Ribuné 自身**を動かす。同一ターゲットで出力したアセンブリの全文、誤った入力13例、上書き拒否を確認 |
+| [命令の比較](tests/compile.ceru) | Native・HIR・MIR・SSA・VM で **Ribuné 自身**を動かす。同一ターゲットで出力したアセンブリの全文、入力や生成サイズを理由に拒否する31例、上書き拒否を確認 |
 | Clang | Native 版 Ribuné が出力した命令を組み立ててリンク。今後の Cerune 製ツールと比較する基準 |
-| [実行の比較](tests/execute.ceru) | 7本の実行ファイルを起動。Rust 版 Cerune の通常実行と期待値の両方に対し、出力・終了状態・停止理由・位置を照合 |
+| [実行の比較](tests/execute.ceru) | 12本の実行ファイルを起動。Rust 版 Cerune の通常実行と期待値の両方に対し、出力・終了状態・停止理由・位置を照合 |
 
 全項目に合格すると `stage1/verified.txt` を作ります。CI は毎回新しいフォルダを使い、このファイルが欠けたら失敗します。
 
@@ -86,7 +118,7 @@ rsp+56   snapshot             –       –      20      20
 
 | 場所 | 確認すること |
 | --- | --- |
-| [読取り](src/parser.ceru) | 変数の宣言・再代入、`print`、10進整数、左から順に計算する `+` と `-`。空白と `//` コメントを読み飛ばし、元の UTF-8 バイト位置を記録 |
+| [読取り](src/parser.ceru) | [関数名と引数](src/functions.ceru)を先に読み、宣言・再代入・`print`・`return` の[式](src/expr.ceru)を括弧、乗除算、加減算の順で解釈。空白と `//` コメントを読み飛ばし、元の UTF-8 バイト位置を記録 |
 | [命令選択](src/x64.ceru) | `program.s` の `# rb 1 bytes=40..46` は港の例の `15 + 5`。直後の `addq` で加算し、`jo` で桁あふれを検出 |
 | [表示](src/runtime.ceru) | 符号付き64ビット整数を10進表記に変換。Windows の `_write` と Linux の `write` で短い書込みの残りを送る |
 
@@ -94,7 +126,7 @@ rsp+56   snapshot             –       –      20      20
 
 ## 機械語から元の式をたどる
 
-[検証用プロジェクト](Cerune.bytes.toml) では、港の例の7命令と、変数13個を使う試験の52命令を [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/c057d38b941e9774f097c12b8ac544ef24777194) と [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/05762cedfa37a1c550d732c2ab67402fcac12676) の Cerune 製ライブラリで照合します。CI の `instruction-offsets-…` にある表から、同じ式を2つのOS向けにコンパイルした結果を見てみましょう。
+[検証用プロジェクト](Cerune.bytes.toml) では、港の例の7命令、変数13個を使う試験の52命令、関数を呼ぶ例のトップレベル32命令を [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/c057d38b941e9774f097c12b8ac544ef24777194) と [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/05762cedfa37a1c550d732c2ab67402fcac12676) の Cerune 製ライブラリで照合します。CI の `instruction-offsets-…` にある表から、同じ式を2つのOS向けにコンパイルした結果を見てみましょう。
 
 ```text
 対象       ソースの範囲   式        main からの位置   桁あふれ時の移動先
@@ -102,19 +134,20 @@ Linux       40..46       15 + 5         14                105
 Windows     40..46       15 + 5         54                145
 ```
 
-ソース位置は UTF-8 のバイト数で数えます。Windows では式の前に出力の改行変換を切る命令が入り、この例では機械語の位置が40バイト後ろにずれます。移動先の欄は、表示なら出力関数、値の読書きなら0です。
+ソース位置は UTF-8 のバイト数で数えます。Windows では式の前に出力の改行変換を切る命令が入り、この例では機械語の位置が40バイト後ろにずれます。移動先の欄は、関数呼出しなら呼出し先、表示なら出力関数、値の読書きなら0です。
 
 1. [検査用のコピー](tests/compile.ceru) の末尾に、Clang が計算する命令と移動先の位置を付けます。両OSで同じ手順で取り出せるよう、このコピーは ELF の `.text` として読みます。実行ファイルには元のアセンブリを使います。
-2. [照合プログラム](tests/bytes.ceru) が元の式を読み、Sashimi で即値、変数の読書き、加減算の機械語を作り、Symnexa で分岐と呼出しの変位を計算します。短い分岐は符号付き8ビットに収まることも調べます。
-3. 59命令を一つずつ選び、コピーの1バイトを変更します。変数の保存先は `rsp+120` と `rsp+128` で変位が1バイトから4バイトに切り替わるところも調べます。すべての変更を検出したときだけ `bytes-ok.txt` に表を保存します。
+2. [照合プログラム](tests/bytes.ceru) が元の式を読み、Sashimi で即値、変数の読書き、引数レジスタへの転送、加減算の機械語を作り、Symnexa で分岐と呼出しの変位を計算します。短い分岐は符号付き8ビットに収まることも調べます。
+3. 91命令を一つずつ選び、コピーの1バイトを変更します。変数の保存先は `rsp+120` と `rsp+128` で変位が1バイトから4バイトに切り替わるところも調べます。すべての変更を検出したときだけ `bytes-ok.txt` に表を保存します。
 
 この検査だけが両ライブラリを使います。[CI](.github/workflows/native.yml) は上記コミットから `target/Sashimi` と `target/Symnexa` に設定と Cerune ソースを取得します。[Cerune.lock](Cerune.lock) はソースの改行も含めて SHA-256 を照合します。手元で展開するときも、`git -c core.autocrlf=false archive` などで Git に記録された LF を保ってください。OS ごとの入出力は実行結果で確かめます。
 
 ## 初版の範囲と次の段階
 
-- 読込みは `input.ceru`（UTF-8、16 KiB まで）、出力は新規の `program.s`（128 KiB まで）。整数リテラルは 0〜9223372036854775807。各オペランドの読込みと各文の最後の保存または表示をそれぞれ1命令と数え、最大256命令です。名前はASCII の英字または `_` で始まり、2文字目からは数字も使えます。
+- 読込みは `input.ceru`（UTF-8、16 KiB まで）、出力は新規の `program.s`（128 KiB まで）。整数リテラルは 0〜9223372036854775807。トップレベルと全関数を合わせて、値の読込み・保存、四則演算、呼出し、戻り、表示は計256命令までです。名前はASCII の英字または `_` で始まり、2文字目からは数字も使えます。
+- `fn` と `pub fn` の引数は0〜4個で、引数と戻り値は `i64` です。関数は最後に `return` を1回書きます。入口にはトップレベルの文を使います。再帰と明示的な `main` は対象外です。式を読むときの再帰は、括弧の中、引数、二項演算の右辺に入るたびに1段と数え、24段までです。
 - 入力の誤りは `ribune-v1 error` と理由、該当するバイト位置で返します。コンパイラが結果を返したときの終了コードは成功・入力エラーともに0です。呼出し元は新しい作業フォルダで `ribune-v1 ok` と出力ファイルの両方を確認します。
-- 次は関数、分岐、反復を順に追加し、Ribuné 内の小さな関数から再コンパイルを試します。機械語と Object の生成は [Sashimi](https://github.com/Cerune-Lang/Sashimi)、リンクは [Symnexa](https://github.com/Cerune-Lang/Symnexa) の Cerune 実装で担う計画です。現在、上の照合には両ライブラリの Cerune 版を使い、実行ファイルの組立てとリンクには Clang を使います。
+- 次は分岐と反復を追加し、Ribuné 自身が読み込めるソースを増やします。機械語と Object の生成は [Sashimi](https://github.com/Cerune-Lang/Sashimi)、リンクは [Symnexa](https://github.com/Cerune-Lang/Symnexa) の Cerune 実装で担う計画です。現在、上の照合には両ライブラリの Cerune 版を使い、実行ファイルの組立てとリンクには Clang を使います。
 - Ouroboros では世代管理、生成履歴、起動回数や時間の上限、比較経路の選択を扱います。
 
 ## ライセンス

@@ -1,0 +1,135 @@
+import "lex.ceru" as lex;
+import "model.ceru" as m;
+
+pub type Index { headers: [m::Header], error: string, at: i64 }
+
+pub fn empty() -> [m::Header] {
+    h: = m::Header { name: "", name_at: 0, parameters: m::no_bindings(), start: 0, body: 0, end: 0 };
+    return array_repeat::<m::Header>(h, 0);
+}
+
+fn fail(reason: string, at: i64) -> Index {
+    return Index { headers: empty(), error: reason, at: at };
+}
+
+// Skip a statement or a straight-line function body, including line comments.
+fn until(text: string, from: i64, delimiter: i64) -> i64 {
+    mut pos: = from;
+    while pos < byte_len(text) && lex::peek(text, pos) != delimiter {
+        pos = lex::skip(text, pos + 1);
+    }
+    return pos;
+}
+
+// Collect signatures first so calls may precede the definition.
+pub fn index(text: string) -> Index {
+    mut headers: = empty();
+    mut pos: = lex::skip(text, 0);
+    while pos < byte_len(text) {
+        start: = pos;
+        mut keyword: = lex::word(text, pos);
+        if keyword == "pub" {
+            pos = lex::skip(text, pos + 3);
+            keyword = lex::word(text, pos);
+            if keyword != "fn" { return fail("expected-function", pos); }
+        }
+        if keyword != "fn" {
+            pos = lex::skip(text, until(text, pos, 59) + 1);
+            continue;
+        }
+        if array_len(headers) >= 128 { return fail("instruction-limit", start); }
+        name_at: = lex::skip(text, pos + 2);
+        name: = lex::word(text, name_at);
+        if !lex::identifier(name) { return fail("expected-name", name_at); }
+        if name == "main" { return fail("explicit-main-unsupported", name_at); }
+        if m::function_id(borrow headers, name) >= 0 { return fail("duplicate-function", name_at); }
+        pos = lex::skip(text, name_at + byte_len(name));
+        if lex::peek(text, pos) != 40 { return fail("expected-open-paren", pos); }
+        pos = lex::skip(text, pos + 1);
+        mut parameters: = m::no_bindings();
+        if lex::peek(text, pos) != 41 {
+            while true {
+                if array_len(parameters) == 4 { return fail("parameter-limit", pos); }
+                arg: = lex::word(text, pos);
+                if !lex::identifier(arg) { return fail("expected-name", pos); }
+                if m::lookup(borrow parameters, arg) >= 0 { return fail("duplicate-parameter", pos); }
+                parameters = array_append(parameters, m::Binding { name: arg, mutable: false, start: pos });
+                pos = lex::skip(text, pos + byte_len(arg));
+                if lex::peek(text, pos) != 58 { return fail("expected-colon", pos); }
+                pos = lex::skip(text, pos + 1);
+                if lex::word(text, pos) != "i64" { return fail("expected-i64", pos); }
+                pos = lex::skip(text, pos + 3);
+                if lex::peek(text, pos) != 44 { break; }
+                pos = lex::skip(text, pos + 1);
+            }
+        }
+        if lex::peek(text, pos) != 41 { return fail("expected-close-paren", pos); }
+        pos = lex::skip(text, pos + 1);
+        if lex::peek(text, pos) != 45 || lex::peek(text, pos + 1) != 62 {
+            return fail("expected-return-arrow", pos);
+        }
+        pos = lex::skip(text, pos + 2);
+        if lex::word(text, pos) != "i64" { return fail("expected-i64", pos); }
+        pos = lex::skip(text, pos + 3);
+        if lex::peek(text, pos) != 123 { return fail("expected-function-body", pos); }
+        body: = lex::skip(text, pos + 1);
+        end: = until(text, body, 125);
+        if end == byte_len(text) { return fail("expected-close-brace", end); }
+        headers = array_append(headers, m::Header {
+            name: name, name_at: name_at, parameters: parameters, start: start, body: body, end: end
+        });
+        pos = lex::skip(text, end + 1);
+    }
+    return Index { headers: headers, error: "", at: pos };
+}
+
+fn callee(action: m::Action) -> i64 {
+    match action {
+        m::Action::Load { input: input } => { return -1; },
+        m::Action::Add { input: input } => { return -1; },
+        m::Action::Subtract { input: input } => { return -1; },
+        m::Action::Multiply { input: input } => { return -1; },
+        m::Action::Divide { input: input } => { return -1; },
+        m::Action::Store { slot: slot } => { return -1; },
+        m::Action::Call { id: id, first: first, count: argc } => { return id; },
+        m::Action::Return {} => { return -1; },
+        m::Action::Print {} => { return -1; },
+    }
+}
+
+// With straight-line bodies every recursive cycle is unconditional. Check all
+// functions, including unused ones, without recursing on the host stack.
+pub fn cycle(borrow functions: [m::Body]) -> i64 {
+    count: = array_len(functions);
+    mut visiting: = array_repeat::<bool>(false, count);
+    mut done: = array_repeat::<bool>(false, count);
+    mut next: = array_repeat::<i64>(0, count);
+    mut path: = array_repeat::<i64>(0, count);
+    for (mut root: = 0; root < count; root = root + 1) {
+        if done[root] { continue; }
+        mut top: = 0;
+        path[top] = root;
+        visiting[root] = true;
+        while top >= 0 {
+            id: = path[top];
+            pos: = next[id];
+            if pos == array_len(functions[id].code) {
+                visiting[id] = false;
+                done[id] = true;
+                top = top - 1;
+                continue;
+            }
+            next[id] = pos + 1;
+            op: = functions[id].code[pos];
+            dest: = callee(op.action);
+            if dest < 0 { continue; }
+            if visiting[dest] { return op.start; }
+            if !done[dest] {
+                top = top + 1;
+                path[top] = dest;
+                visiting[dest] = true;
+            }
+        }
+    }
+    return -1;
+}
