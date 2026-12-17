@@ -13,8 +13,12 @@ pub fn arg(index: i64) -> string {
 pub type Result { exit: i64, out: string, err: string }
 
 pub fn run(tool: string, args: [string]) -> Result {
+    return run_input(tool, args, array_repeat::<u8>(0u8, 0));
+}
+
+pub fn run_input(tool: string, args: [string], input: [u8]) -> Result {
     req: = proc::Request {
-        target: tool, arguments: args, stdin: array_repeat::<u8>(0u8, 0),
+        target: tool, arguments: args, stdin: input,
         stdout_limit: 4096, stderr_limit: 4096, timeout_ms: 30000
     };
     result: = child::run(req);
