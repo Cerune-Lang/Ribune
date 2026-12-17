@@ -1,0 +1,90 @@
+import "std:fs" as fs;
+import "common.ceru" as test;
+
+fn compile(route: string, source: string, output: string) -> test::Result {
+    triple: = test::arg(0);
+    folder: = test::arg(1);
+    if route == "native" {
+        return test::run("stage1", array_copy(["--cerune-runtime-v1", "--file-root", folder, "--", triple, source, output]));
+    }
+    mut command: = "run";
+    if route == "mir" || route == "ssa" { command = "run-mir"; }
+    if route == "vm" { command = "run-vm"; }
+    mut args: = array_copy([command, "src/main.ceru", "--file-root", folder]);
+    if route == "ssa" { args = array_append(args, "--ssa"); }
+    args = array_append(args, "--");
+    args = array_append(args, triple);
+    args = array_append(args, source);
+    return test::run("reference", array_append(args, output));
+}
+
+fn contains(text: string, part: string) -> bool {
+    for (mut i: = 0; i + byte_len(part) <= byte_len(text); i = i + 1) {
+        mut j: = 0;
+        while j < byte_len(part) && text[i + j] == part[j] { j = j + 1; }
+        if j == byte_len(part) { return true; }
+    }
+    return false;
+}
+
+fn check(name: string, source: string, instructions: string, reason: string) -> bool {
+    file: = concat(name, ".ceru");
+    fs::write_new(file, source, 16384);
+    routes: = ["native", "hir", "mir", "ssa", "vm"];
+    mut expected: = concat("ribune-v1 ok target=", concat(test::arg(0), concat(" instructions=", instructions)));
+    if reason != "" { expected = concat("ribune-v1 error ", reason); }
+    mut native: = "";
+    for (mut i: = 0; i < 5; i = i + 1) {
+        output: = concat(name, concat("-", concat(routes[i], ".s")));
+        result: = compile(routes[i], file, output);
+        if result.exit != 0 || result.err != "" || result.out != concat(expected, "\n") {
+            print(name);
+            print(routes[i]);
+            print(result.exit);
+            print(result.out);
+            return false;
+        }
+        if reason != "" {
+            // Exclusive creation proves rejection produced no assembly.
+            fs::write_new(output, "", 1);
+            continue;
+        }
+        text: = fs::read_text(output, 131072);
+        if i == 0 { native = text; }
+        if text == "" || text != native || contains(text, "injected_label") {
+            print(name);
+            print(routes[i]);
+            return false;
+        }
+    }
+    if name == "harbour" {
+        if !contains(native, "# rb 1 bytes=40..46\n") { return false; }
+        retry: = compile("native", file, "harbour-native.s");
+        if retry.exit != 1 || retry.out != "" || fs::read_text("harbour-native.s", 131072) != native {
+            return false;
+        }
+    }
+    print(name);
+    return true;
+}
+
+fn main() -> void {
+    if !check("harbour", "// 灯台から見える船の数\nprint(15 + 5 - 3);\nprint(9 - 12);\n", "7", "") { return; }
+    if !check("limits", "// .globl injected_label\nprint(0);print(9223372036854775807);print(0-9223372036854775807-1);", "8", "") { return; }
+    if !check("overflow", "print(7);\nprint(9223372036854775807 + 1);\n", "5", "") { return; }
+    if !check("underflow", "// 波\r\nprint(12);\r\nprint(0-9223372036854775807-2);print(99);", "8", "") { return; }
+    mut full: = "";
+    for (mut i: = 0; i < 128; i = i + 1) { full = concat(full, "print(1);"); }
+    if !check("full", full, "256", "") { return; }
+    if !check("capacity", concat(full, "print(1);"), "", "instruction-limit byte=1158") { return; }
+    if !check("empty", "", "", "expected-print byte=0") { return; }
+    if !check("incomplete", "print(8);print(1+);", "", "expected-integer byte=17") { return; }
+    if !check("range", "print(9223372036854775808);", "", "literal-out-of-range byte=6") { return; }
+    if !check("trailing", "print(1);.text", "", "expected-print byte=9") { return; }
+    if !check("unsupported", "print(1*2);", "", "expected-operator-or-close-paren byte=7") { return; }
+    missing: = test::run("stage1", array_repeat::<string>("", 0));
+    bad: = test::run("stage1", array_copy(["host"]));
+    if missing.exit != 0 || missing.out != "ribune-v1 error expected-target\n" { return; }
+    if bad.exit != 0 || bad.out != "ribune-v1 error invalid-target\n" { return; }
+    fs::write_new("compiled.txt", "5 routes, 5 programs, 6 rejections\n", 128);
+}

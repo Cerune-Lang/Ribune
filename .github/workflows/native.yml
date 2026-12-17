@@ -17,20 +17,48 @@ jobs:
         include:
           - os: ubuntu-24.04
             triple: x86_64-unknown-linux-gnu
+            linker: /usr/bin/clang
+            suffix: ""
           - os: windows-2025
             triple: x86_64-pc-windows-msvc
+            linker: 'C:\Program Files\LLVM\bin\clang.exe'
+            suffix: ".exe"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: Cerune-Lang/setup-cerune@664badd0a1afaf8ac2e21f21433e4808cb8a173f
+      - id: kit
+        uses: Cerune-Lang/setup-cerune@664badd0a1afaf8ac2e21f21433e4808cb8a173f
         with:
           version: '0.11.0'
-      - run: python scripts/check_native.py --target ${{ matrix.triple }} --out target/check
+      - run: cerune project check --manifest Cerune.toml --allow-read . --sources
+      - run: cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .
+      - name: Build Ribuné with the released Cerune compiler
+        run: >-
+          cerune project build native ribune --manifest Cerune.toml --allow-read .
+          --target ${{ matrix.triple }} --linker "${{ matrix.linker }}" -o stage1
+      - name: Register the compiler and test executables
+        run: >-
+          cerune run tests/configure.ceru --file-root stage1 -- ${{ matrix.triple }}
+          "${{ github.workspace }}" "${{ steps.kit.outputs.cerune }}" "${{ github.workspace }}/stage1"
+          "${{ steps.kit.outputs.kit }}/process-runtime/bin/cerune-process-supervisor"
+      - name: Check five routes and six rejected inputs
+        run: >-
+          cerune run-vm tests/compile.ceru --file-root stage1 --process-config stage1/compile.json
+          -- ${{ matrix.triple }} "${{ github.workspace }}/stage1"
+      - run: clang --target=${{ matrix.triple }} stage1/harbour-native.s -o stage1/harbour${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/limits-native.s -o stage1/limits${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/full-native.s -o stage1/full${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/overflow-native.s -o stage1/overflow${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/underflow-native.s -o stage1/underflow${{ matrix.suffix }}
+      - name: Compare output and failures with Cerune
+        run: >-
+          cerune run-vm tests/execute.ceru --file-root stage1 --process-config stage1/execute.json
+          -- "${{ github.workspace }}/stage1"
       - uses: actions/upload-artifact@v7
         with:
-          name: results-${{ matrix.triple }}
-          path: target/check/results.json
+          name: verified-${{ matrix.triple }}
+          path: stage1/verified.txt
           if-no-files-found: error

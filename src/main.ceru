@@ -13,16 +13,28 @@ fn main() -> void {
         },
     }
     windows: = target == "x86_64-pc-windows-msvc";
-    if env::arg_count() != 1 || (!windows && target != "x86_64-unknown-linux-gnu") {
+    if (env::arg_count() != 1 && env::arg_count() != 3) || (!windows && target != "x86_64-unknown-linux-gnu") {
         print("ribune-v1 error invalid-target");
         return;
     }
-    source: = fs::read_text("input.ceru", 16384);
+    mut input: = "input.ceru";
+    mut output: = "program.s";
+    if env::arg_count() == 3 {
+        match env::arg(1) {
+            env::Argument::Value { text: name } => { input = name; },
+            env::Argument::Missing {} => { return; },
+        }
+        match env::arg(2) {
+            env::Argument::Value { text: name } => { output = name; },
+            env::Argument::Missing {} => { return; },
+        }
+    }
+    source: = fs::read_text(input, 16384);
     program: = parser::parse(source);
     if program.error != "" {
         print(concat("ribune-v1 error ", concat(program.error, concat(" byte=", x64::decimal(program.at)))));
         return;
     }
-    fs::write_new("program.s", x64::emit(program, windows), 131072);
+    fs::write_new(output, x64::emit(program, windows), 131072);
     print(concat("ribune-v1 ok target=", concat(target, concat(" instructions=", x64::decimal(array_len(program.code))))));
 }
