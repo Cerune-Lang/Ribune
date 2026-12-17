@@ -2,6 +2,7 @@ import "lex.ceru" as lex;
 import "model.ceru" as m;
 import "functions.ceru" as functions;
 import "expr.ceru" as expr;
+import "statement.ceru" as statement;
 
 type Parsed { value: m::Body, error: string, at: i64 }
 
@@ -9,100 +10,200 @@ fn fail(reason: string, at: i64) -> Parsed {
     return Parsed { value: m::empty_body(), error: reason, at: at };
 }
 
+// base restores the visible names on exit. scope is the first name declared
+// in the body. In a for loop the initializer lies between base and scope.
+type Block {
+    kind: string, start: i64, base: i64, scope: i64,
+    then_returns: bool, step: [m::Instruction]
+}
+
+fn enclosing_loop(borrow blocks: [Block], depth: i64) -> i64 {
+    for (mut i: = depth; i > 0; i = i - 1) {
+        if blocks[i].kind == "while" || blocks[i].kind == "for" { return i; }
+    }
+    return 0;
+}
+
 fn body(text: string, borrow headers: [m::Header], id: i64, remaining: i64) -> Parsed {
     mut code: = m::no_code();
     array_reserve(code, remaining);
-    mut bindings: = m::no_bindings();
+    mut names: = m::no_bindings();
     mut pos: = lex::skip(text, 0);
     mut end: = byte_len(text);
     if id >= 0 {
-        bindings = headers[id].parameters;
+        names = headers[id].parameters;
         pos = headers[id].body;
         end = headers[id].end;
     }
-    mut slots: = array_len(bindings);
+    // Retain every declaration in the source map, even after its name goes
+    // out of scope. Restoring names cannot change a previous slot number.
+    mut declared: = names;
+    mut slots: = array_len(names);
     mut cursor: = 0;
     mut returning: = false;
-    while pos < end {
-        if id < 0 && cursor < array_len(headers) && headers[cursor].start == pos {
+    root: = Block { kind: "root", start: pos, base: 0, scope: 0, then_returns: false, step: m::no_code() };
+    mut blocks: = array_repeat::<Block>(root, 25);
+    mut depth: = 0;
+    mut close_chain: = false;
+    while pos < end || depth > 0 {
+        if pos >= end && !close_chain { return fail("expected-close-brace", pos); }
+        if depth == 0 && id < 0 && cursor < array_len(headers) && headers[cursor].start == pos {
             pos = lex::skip(text, headers[cursor].end + 1);
             cursor = cursor + 1;
             continue;
         }
-        if returning { return fail("after-return", pos); }
-        statement: = pos;
-        mut name_at: = pos;
-        mut name: = lex::word(text, pos);
-        pos = lex::skip(text, pos + byte_len(name));
-        printing: = name == "print";
-        returning = name == "return" && id >= 0;
-        mut declare: = false;
-        mut writable: = false;
-        mut slot: = -1;
-        if printing {
-            if lex::peek(text, pos) != 40 { return fail("expected-open-paren", pos); }
-            pos = lex::skip(text, pos + 1);
-        } else if !returning {
-            if name == "let" && lex::initial(lex::peek(text, pos)) {
-                name_at = pos;
-                name = lex::word(text, pos);
-                pos = lex::skip(text, pos + byte_len(name));
-            }
-            if name == "mut" {
-                writable = true;
-                name_at = pos;
-                name = lex::word(text, pos);
-                pos = lex::skip(text, pos + byte_len(name));
-            }
-            if !lex::identifier(name) { return fail("expected-name", name_at); }
-            slot = m::lookup(borrow bindings, name);
-            declare = lex::peek(text, pos) == 58;
-            if declare {
-                if slot >= 0 { return fail("duplicate-binding", statement); }
-                slot = array_len(bindings);
-                pos = lex::skip(text, pos + 1);
-                if lex::peek(text, pos) != 61 {
-                    kind: = lex::word(text, pos);
-                    if kind != "i64" && kind != "infer" { return fail("expected-i64-or-infer", pos); }
-                    pos = lex::skip(text, pos + byte_len(kind));
+        start: = pos;
+        if lex::peek(text, pos) == 125 || close_chain {
+            if depth == 0 { return fail("unexpected-close-brace", pos); }
+            block: = blocks[depth];
+            names = array_copy_range(names, 0, block.base);
+            if !close_chain { pos = lex::skip(text, pos + 1); }
+            close_chain = false;
+            if block.kind == "if" {
+                if lex::word(text, pos) == "else" {
+                    skip_else: = m::jump(m::Test::Always {}, m::Label::Leave {}, block.start, pos, pos + 4);
+                    if !array_try_push(code, skip_else) {
+                        return fail("instruction-limit", pos);
+                    }
+                    alternate: = m::mark(m::Label::Otherwise {}, block.start, pos);
+                    if !array_try_push(code, alternate) {
+                        return fail("instruction-limit", pos);
+                    }
+                    pos = lex::skip(text, pos + 4);
+                    mut kind: = "else";
+                    if lex::word(text, pos) == "if" {
+                        kind = "chain";
+                    } else {
+                        if lex::peek(text, pos) != 123 { return fail("expected-block", pos); }
+                        pos = lex::skip(text, pos + 1);
+                    }
+                    blocks[depth] = Block { kind: kind, start: block.start, base: block.base,
+                        scope: block.base, then_returns: returning, step: m::no_code() };
+                    returning = false;
+                    continue;
                 }
+                otherwise: = m::mark(m::Label::Otherwise {}, block.start, start);
+                if !array_try_push(code, otherwise) {
+                    return fail("instruction-limit", start);
+                }
+                returning = false;
             } else {
-                if name_at != statement { return fail("expected-colon", pos); }
-                if slot < 0 { return fail("unknown-binding", statement); }
-                if !bindings[slot].mutable { return fail("immutable-binding", statement); }
+                if block.kind == "for" || block.kind == "while" {
+                    if block.kind == "for" {
+                        step_label: = m::mark(m::Label::Step {}, block.start, block.step[0].start);
+                        if !array_try_push(code, step_label) {
+                            return fail("instruction-limit", start);
+                        }
+                        for (op: m::Instruction in borrow block.step) {
+                            if !array_try_push(code, op) { return fail("instruction-limit", op.start); }
+                        }
+                    }
+                    repeat: = m::jump(m::Test::Always {}, m::Label::Head {}, block.start, start, start + 1);
+                    if !array_try_push(code, repeat) {
+                        return fail("instruction-limit", start);
+                    }
+                }
+                after: = m::mark(m::Label::Leave {}, block.start, start);
+                if !array_try_push(code, after) {
+                    return fail("instruction-limit", start);
+                }
+                returning = returning && block.then_returns;
             }
-            if lex::peek(text, pos) != 61 { return fail("expected-equals", pos); }
-            pos = lex::skip(text, pos + 1);
+            depth = depth - 1;
+            // An else-if arm ends with its nested if, with no extra brace.
+            close_chain = blocks[depth].kind == "chain";
+            continue;
         }
-        part: = expr::parse(text, pos, borrow bindings, borrow headers, 1, array_len(bindings), 0);
-        if part.error != "" { return fail(part.error, part.at); }
-        if slots < part.slots { slots = part.slots; }
-        for (item: m::Instruction in borrow part.code) {
-            if array_len(code) >= remaining || !array_try_push(code, item) {
-                return fail("instruction-limit", item.start);
+        if returning { return fail("after-return", pos); }
+        keyword: = lex::word(text, pos);
+        if keyword == "break" || keyword == "continue" {
+            target: = enclosing_loop(borrow blocks, depth);
+            if target == 0 { return fail("outside-loop", pos); }
+            pos = lex::skip(text, pos + byte_len(keyword));
+            if lex::peek(text, pos) != 59 { return fail("expected-semicolon", pos); }
+            mut label: = m::Label::Leave {};
+            if keyword == "continue" {
+                label = m::Label::Head {};
+                if blocks[target].kind == "for" { label = m::Label::Step {}; }
             }
-        }
-        pos = lex::skip(text, part.at);
-        if printing {
-            if lex::peek(text, pos) != 41 { return fail("expected-operator-or-close-paren", pos); }
+            transfer: = m::jump(m::Test::Always {}, label, blocks[target].start, start, pos + 1);
+            if !array_try_push(code, transfer) {
+                return fail("instruction-limit", start);
+            }
             pos = lex::skip(text, pos + 1);
+            continue;
         }
-        if lex::peek(text, pos) != 59 { return fail("expected-semicolon", pos); }
-        // Resolve all reads before publishing the name or overwriting its old value.
-        if declare {
-            binding: = m::Binding { name: name, mutable: writable, start: name_at };
-            bindings = array_append(bindings, binding);
-            if slots < array_len(bindings) { slots = array_len(bindings); }
+        if keyword == "if" || keyword == "while" || keyword == "for" {
+            if depth == 24 { return fail("block-depth", pos); }
+            base: = array_len(names);
+            pos = lex::skip(text, pos + byte_len(keyword));
+            if keyword == "for" {
+                if lex::peek(text, pos) != 40 { return fail("expected-open-paren", pos); }
+                init: = statement::parse(text, lex::skip(text, pos + 1), borrow names, borrow headers,
+                    id, base, array_len(declared), true, false);
+                if init.error != "" { return fail(init.error, init.at); }
+                for (op: m::Instruction in borrow init.code) {
+                    if !array_try_push(code, op) { return fail("instruction-limit", op.start); }
+                }
+                if init.declare {
+                    names = array_append(names, init.binding);
+                    declared = array_append(declared, init.binding);
+                }
+                if slots < init.slots { slots = init.slots; }
+                pos = init.at;
+            }
+            mut exit: = m::Label::Otherwise {};
+            if keyword != "if" {
+                head: = m::mark(m::Label::Head {}, start, pos);
+                if !array_try_push(code, head) { return fail("instruction-limit", pos); }
+                exit = m::Label::Leave {};
+            }
+            condition: = expr::parse(text, pos, borrow names, borrow headers, 1, array_len(declared), 0);
+            if condition.error != "" { return fail(condition.error, condition.at); }
+            if !condition.boolean { return fail("expected-bool", pos); }
+            if slots < condition.slots { slots = condition.slots; }
+            for (op: m::Instruction in borrow condition.code) {
+                if !array_try_push(code, op) { return fail("instruction-limit", op.start); }
+            }
+            skip_body: = m::jump(m::Test::Zero {}, exit, start, pos, condition.at);
+            if !array_try_push(code, skip_body) {
+                return fail("instruction-limit", pos);
+            }
+            pos = lex::skip(text, condition.at);
+            mut step: = m::no_code();
+            if keyword == "for" {
+                if lex::peek(text, pos) != 59 { return fail("expected-semicolon", pos); }
+                update: = statement::parse(text, lex::skip(text, pos + 1), borrow names, borrow headers,
+                    id, base, array_len(declared), false, true);
+                if update.error != "" { return fail(update.error, update.at); }
+                if slots < update.slots { slots = update.slots; }
+                step = update.code;
+                pos = update.at;
+            }
+            if lex::peek(text, pos) != 123 { return fail("expected-block", pos); }
+            depth = depth + 1;
+            blocks[depth] = Block { kind: keyword, start: start, base: base, scope: array_len(names),
+                then_returns: false, step: step };
+            pos = lex::skip(text, pos + 1);
+            continue;
         }
-        mut last: m::Action = m::Action::Print {};
-        if returning { last = m::Action::Return {}; }
-        else if !printing { last = m::Action::Store { slot: slot }; }
-        output: = m::Instruction { action: last, start: statement, end: pos + 1 };
-        if array_len(code) >= remaining || !array_try_push(code, output) { return fail("instruction-limit", pos); }
-        pos = lex::skip(text, pos + 1);
+        stmt: = statement::parse(text, pos, borrow names, borrow headers,
+            id, blocks[depth].scope, array_len(declared), false, false);
+        if stmt.error != "" { return fail(stmt.error, stmt.at); }
+        for (op: m::Instruction in borrow stmt.code) {
+            if !array_try_push(code, op) { return fail("instruction-limit", op.start); }
+        }
+        if stmt.declare {
+            names = array_append(names, stmt.binding);
+            declared = array_append(declared, stmt.binding);
+        }
+        if slots < stmt.slots { slots = stmt.slots; }
+        pos = stmt.at;
+        returning = stmt.returning;
     }
+    if array_len(code) > remaining { return fail("instruction-limit", code[remaining].start); }
     if id >= 0 && !returning { return fail("missing-return", end); }
-    result: = m::Body { code: code, bindings: bindings, slots: slots };
+    result: = m::Body { code: code, bindings: declared, slots: slots };
     return Parsed { value: result, error: "", at: pos };
 }
 

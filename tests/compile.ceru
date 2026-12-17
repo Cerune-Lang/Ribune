@@ -49,6 +49,10 @@ fn probe(file: string, source: string, native: string) -> void {
             m::Action::Multiply { input: input } => { return; },
             m::Action::Divide { input: input } => { return; },
             m::Action::Return {} => { return; },
+            m::Action::Jump { test: branch, label: role, site: site } => { target = x64::destination(role, site); },
+            m::Action::Mark { label: role, site: site } => { target = x64::destination(role, site); },
+            m::Action::Compare { relation: relation, input: input } => {},
+            m::Action::PrintBool {} => { target = "rb_print_bool"; },
             m::Action::Print {} => { target = "rb_print"; },
         }
         text = concat(text, concat(target, " - main\n"));
@@ -100,6 +104,7 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
             || !contains(native, "movq 128(%rsp), %r10\n") { return false; }
         probe("locals-probe.s", source, native);
     }
+    if name == "beacons" { probe("beacons-probe.s", source, native); }
     if name == "calls" {
         if !contains(native, "# rb function=0 name-bytes=") { return false; }
         probe("calls-probe.s", source, native);
@@ -132,6 +137,33 @@ fn main() -> void {
     if !check("divzero", "// 海\nprint(sum(ratio(7, 0), later()));\nfn sum(a: i64, b: i64) -> i64 { return a+b; }\nfn later() -> i64 { print(99); return 1; }\nfn ratio(n: i64, d: i64) -> i64 { print(n); return n / d; }\n", "22", "") { return; }
     if !check("divmin", "fn ratio(n: i64, d: i64) -> i64 { return n / d; }\nprint(8);\nprint(ratio(0-9223372036854775807-1, 0-1));\n", "14", "") { return; }
     if !check("mulmax", "fn twice(x: i64) -> i64 { print(x); return (x * 2); }\nprint(twice(9223372036854775807));\n", "9", "") { return; }
+    ascii: = test::run("reference", array_copy(["run", "tests/source.ceru", "--file-root", "src", "--", "ascii.ceru"]));
+    width: = test::run("reference", array_copy(["run", "tests/source.ceru", "--file-root", "src", "--", "width.ceru"]));
+    beacons: = test::run("reference", array_copy(["run", "tests/source.ceru", "--file-root", "examples", "--", "beacons.ceru"]));
+    if ascii.exit != 0 || ascii.err != "" || width.exit != 0 || width.err != "" || beacons.exit != 0 || beacons.err != "" { return; }
+    if !check("classify", concat(ascii.out, "for (mut c: = 0; c < 256; c = c + 1) { print(digit(c)); print(initial(c)); }"), "46", "") { return; }
+    if !check("width", concat(width.out, "print(decimal_width(0));print(decimal_width(9));print(decimal_width(10));print(decimal_width(12345));print(decimal_width(9223372036854775807));"), "38", "") { return; }
+    if !check("beacons", beacons.out, "58", "") { return; }
+    if !check("decide", "fn seen(n: i64) -> bool { print(n); return n != 0; }\nmut ready: bool = false;\nif ready && seen(9) { print(99); }\nready = !ready;\nprint(ready || seen(8));\nprint(seen(0) || seen(1) && seen(2));\nprint(choose(0 - 1));print(choose(0));print(choose(1));\nfn choose(n: i64) -> i64 {\n    // } and { are comments\n    if n < 0 { return 10; }\n    else if n == 0 { return 20; }\n    else if n < 2 { return 30; }\n    else { return 40; }\n}\n", "80", "") { return; }
+    if !check("guarded", "mut i: = 0;\nwhile i < 4 {\n    i = i + 1;\n    if i == 2 { continue; }\n    print(i);\n    if i > 2 && 8 / (3 - i) == 1 { print(99); }\n}\nprint(0);\n", "36", "") { return; }
+    if !check("steps", "fn step(n: i64) -> i64 { print(n); return n + 1; }\nmut i: = 0;\nfor (i = 1; i <= 4; i = step(i)) {\n    if i == 1 { continue; }\n    if i == 3 { break; }\n    print(20);\n}\nprint(i);\nwhile false { print(0 - 9223372036854775807 - 2); }\nfn flip(p: bool) -> bool { return !p; }\nprint(flip(true) == false);", "51", "") { return; }
+    if !check("nonbool", "if 1 {print(0);}", "", "expected-bool byte=3") { return; }
+    if !check("late", "if true {n:=1;}print(n);", "", "unknown-binding byte=21") { return; }
+    if !check("loopvar", "for (mut i:=0;i<1;i=i+1){}print(i);", "", "unknown-binding byte=32") { return; }
+    if !check("loopdup", "if true {n:=1;n:=2;}", "", "duplicate-binding byte=14") { return; }
+    if !check("outside", "break;", "", "outside-loop byte=0") { return; }
+    if !check("outcont", "if false {continue;}", "", "outside-loop byte=10") { return; }
+    if !check("badtest", "while 1==false {}", "", "operand-type byte=7") { return; }
+    if !check("mismatch", "mut b:=false;b=1;", "", "binding-type byte=15") { return; }
+    if !check("dead", "print(false && later());", "", "unknown-function byte=15") { return; }
+    if !check("badlogic", "print(1 || 2);", "", "expected-bool byte=8") { return; }
+    if !check("order", "print(true < false);", "", "expected-i64 byte=11") { return; }
+    if !check("args", "fn f(n:bool)->bool{return n;}print(f(1));", "", "argument-type byte=37") { return; }
+    if !check("missingarm", "fn f(n:i64)->i64{if n==1{return 1;}}", "", "missing-return byte=35") { return; }
+    if !check("unfinished", "while false {print(1);", "", "expected-close-brace byte=22") { return; }
+    if !check("loopstep", "for(mut i:=0;i<1;j:=1){}", "", "expected-assignment byte=17") { return; }
+    if !check("nested", "if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {if true {}}}}}}}}}}}}}}}}}}}}}}}}}", "", "block-depth byte=216") { return; }
+    if !check("condcycle", "fn f()->bool{return false && f();}", "", "recursive-call byte=29") { return; }
     if !check("unknown", "print(f(1));", "", "unknown-function byte=6") { return; }
     if !check("few", "fn f(a:i64)->i64{return a;}print(f());", "", "argument-count byte=35") { return; }
     if !check("many", "fn f()->i64{return 1;}print(f(1));", "", "argument-count byte=30") { return; }
@@ -143,7 +175,7 @@ fn main() -> void {
     if !check("noreturn", "fn f()->i64{print(1);}", "", "missing-return byte=21") { return; }
     if !check("after", "fn f()->i64{return 1;print(0);}", "", "after-return byte=21") { return; }
     if !check("recursive", "fn a()->i64{return b();}fn b()->i64{return a();}", "", "recursive-call byte=43") { return; }
-    if !check("badtype", "fn f(n:bool)->i64{return n;}", "", "expected-i64 byte=7") { return; }
+    if !check("badtype", "fn f(n:bool)->i64{return n;}", "", "return-type byte=25") { return; }
     if !check("depth", "print((((((((((((((((((((((((((1))))))))))))))))))))))))));", "", "expression-depth byte=31") { return; }
     if !check("broken", "fn f()->i64{return 1;", "", "expected-close-brace byte=21") { return; }
     if !check("entry", "fn main()->i64{return 0;}", "", "explicit-main-unsupported byte=3") { return; }
@@ -166,10 +198,10 @@ fn main() -> void {
     if !check("duplicate", "x: = 1;x: = 2;", "", "duplicate-binding byte=7") { return; }
     if !check("self", "mut x: = x;", "", "unknown-binding byte=9") { return; }
     if !check("immutable", "x: = 1;x = 2;", "", "immutable-binding byte=7") { return; }
-    if !check("type", "x: bool = 1;", "", "expected-i64-or-infer byte=3") { return; }
+    if !check("type", "x: bool = 1;", "", "binding-type byte=10") { return; }
     if !check("colon", "mut x = 2;", "", "expected-colon byte=6") { return; }
     if !check("forward", "x: = y;y: = 2;", "", "unknown-binding byte=5") { return; }
-    if !check("keyword", "if: = 5;", "", "expected-name byte=0") { return; }
+    if !check("keyword", "if: = 5;", "", "expected-operand byte=2") { return; }
     missing: = test::run("stage1", array_repeat::<string>("", 0));
     bad: = test::run("stage1", array_copy(["host"]));
     if missing.exit != 0 || missing.out != "ribune-v1 error expected-target\n" { return; }

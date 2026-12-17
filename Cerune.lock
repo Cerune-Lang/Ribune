@@ -25,7 +25,7 @@
     }
   },
   "sources": {
-    "target/Sashimi/cerune/x64.ceru": "fab996214cfc1d60b127656edd296ccb0197fb8351b590bd1b8f6e1bc5feaf83",
+    "target/Sashimi/cerune/x64.ceru": "017e1ca6c5e8e05ff74c7a0a24f78ebc62866bae9990011cb575d0312f4aac67",
     "target/Symnexa/examples/pc32/lib/pc32.ceru": "108e0a21582fe63784614e3648075b1c639b48c7e9c0ac98339ab8f0232d9538"
   },
   "imports": {}

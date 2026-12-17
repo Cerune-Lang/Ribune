@@ -32,4 +32,18 @@ fn main() -> void {
     print(array_len(cycle.headers));
     print(array_len(cycle.functions));
     print(cycle.count);
+    scopes: = parser::parse("n:=10;for(mut n:=0;n<3;n=n+1){n:=n+n;print(n);}print(n);");
+    for (binding: m::Binding in borrow scopes.entry.bindings) {
+        print(binding.slot);
+    }
+    mut inside: = "print(1);";
+    for (mut i: = 0; i < 24; i = i + 1) { inside = concat("if true {", concat(inside, "}")); }
+    print(parser::parse(inside).count);
+    deep: = parser::parse(concat("if true {", concat(inside, "}")));
+    print(deep.error);
+    print(deep.count);
+    print(parser::parse("if false {break;}").error);
+    print(parser::parse("while 1 {print(0);}").error);
+    print(parser::parse("print(true || 0);").error);
+    print(parser::parse("fn f(x:i64)->bool{if x==1{return true;}}").error);
 }

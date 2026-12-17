@@ -1,0 +1,10 @@
+// Number of characters needed by the assembler for a nonnegative decimal.
+pub fn decimal_width(n: i64) -> i64 {
+    mut value: = n;
+    mut count: = 1;
+    while value >= 10 {
+        value = value / 10;
+        count = count + 1;
+    }
+    return count;
+}

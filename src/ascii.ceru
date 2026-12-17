@@ -1,0 +1,5 @@
+pub fn digit(c: i64) -> bool { return c >= 48 && c <= 57; }
+
+pub fn initial(c: i64) -> bool {
+    return c == 95 || (65 <= c && c <= 90) || (97 <= c && c <= 122);
+}

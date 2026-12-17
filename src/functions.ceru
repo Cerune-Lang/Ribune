@@ -4,7 +4,7 @@ import "model.ceru" as m;
 pub type Index { headers: [m::Header], error: string, at: i64 }
 
 pub fn empty() -> [m::Header] {
-    h: = m::Header { name: "", name_at: 0, parameters: m::no_bindings(), start: 0, body: 0, end: 0 };
+    h: = m::Header { name: "", name_at: 0, parameters: m::no_bindings(), boolean: false, start: 0, body: 0, end: 0 };
     return array_repeat::<m::Header>(h, 0);
 }
 
@@ -12,10 +12,23 @@ fn fail(reason: string, at: i64) -> Index {
     return Index { headers: empty(), error: reason, at: at };
 }
 
-// Skip a statement or a straight-line function body, including line comments.
-fn until(text: string, from: i64, delimiter: i64) -> i64 {
+// At a function body, return the matching brace. At the top level,
+// skip one statement or one balanced block. Ignore braces in comments.
+fn scan(text: string, from: i64, body: bool) -> i64 {
     mut pos: = from;
-    while pos < byte_len(text) && lex::peek(text, pos) != delimiter {
+    mut braces: = 0;
+    mut parens: = 0;
+    while pos < byte_len(text) {
+        c: = lex::peek(text, pos);
+        if c == 40 { parens = parens + 1; }
+        if c == 41 { parens = parens - 1; }
+        if c == 123 { braces = braces + 1; }
+        if c == 125 {
+            if braces == 0 { return pos; }
+            braces = braces - 1;
+            if !body && braces == 0 { return pos; }
+        }
+        if !body && braces == 0 && parens == 0 && c == 59 { return pos; }
         pos = lex::skip(text, pos + 1);
     }
     return pos;
@@ -34,7 +47,7 @@ pub fn index(text: string) -> Index {
             if keyword != "fn" { return fail("expected-function", pos); }
         }
         if keyword != "fn" {
-            pos = lex::skip(text, until(text, pos, 59) + 1);
+            pos = lex::skip(text, scan(text, pos, false) + 1);
             continue;
         }
         if array_len(headers) >= 128 { return fail("instruction-limit", start); }
@@ -53,12 +66,15 @@ pub fn index(text: string) -> Index {
                 arg: = lex::word(text, pos);
                 if !lex::identifier(arg) { return fail("expected-name", pos); }
                 if m::lookup(borrow parameters, arg) >= 0 { return fail("duplicate-parameter", pos); }
-                parameters = array_append(parameters, m::Binding { name: arg, mutable: false, start: pos });
+                arg_at: = pos;
                 pos = lex::skip(text, pos + byte_len(arg));
                 if lex::peek(text, pos) != 58 { return fail("expected-colon", pos); }
                 pos = lex::skip(text, pos + 1);
-                if lex::word(text, pos) != "i64" { return fail("expected-i64", pos); }
-                pos = lex::skip(text, pos + 3);
+                kind: = lex::word(text, pos);
+                if kind != "i64" && kind != "bool" { return fail("expected-scalar-type", pos); }
+                parameters = array_append(parameters, m::Binding { name: arg, mutable: false,
+                    start: arg_at, slot: array_len(parameters), boolean: kind == "bool" });
+                pos = lex::skip(text, pos + byte_len(kind));
                 if lex::peek(text, pos) != 44 { break; }
                 pos = lex::skip(text, pos + 1);
             }
@@ -69,14 +85,15 @@ pub fn index(text: string) -> Index {
             return fail("expected-return-arrow", pos);
         }
         pos = lex::skip(text, pos + 2);
-        if lex::word(text, pos) != "i64" { return fail("expected-i64", pos); }
-        pos = lex::skip(text, pos + 3);
+        result: = lex::word(text, pos);
+        if result != "i64" && result != "bool" { return fail("expected-scalar-type", pos); }
+        pos = lex::skip(text, pos + byte_len(result));
         if lex::peek(text, pos) != 123 { return fail("expected-function-body", pos); }
         body: = lex::skip(text, pos + 1);
-        end: = until(text, body, 125);
+        end: = scan(text, body, true);
         if end == byte_len(text) { return fail("expected-close-brace", end); }
         headers = array_append(headers, m::Header {
-            name: name, name_at: name_at, parameters: parameters, start: start, body: body, end: end
+            name: name, name_at: name_at, parameters: parameters, boolean: result == "bool", start: start, body: body, end: end
         });
         pos = lex::skip(text, end + 1);
     }
@@ -93,12 +110,16 @@ fn callee(action: m::Action) -> i64 {
         m::Action::Store { slot: slot } => { return -1; },
         m::Action::Call { id: id, first: first, count: argc } => { return id; },
         m::Action::Return {} => { return -1; },
+        m::Action::Compare { relation: relation, input: input } => { return -1; },
+        m::Action::Jump { test: test, label: label, site: site } => { return -1; },
+        m::Action::Mark { label: label, site: site } => { return -1; },
+        m::Action::PrintBool {} => { return -1; },
         m::Action::Print {} => { return -1; },
     }
 }
 
-// With straight-line bodies every recursive cycle is unconditional. Check all
-// functions, including unused ones, without recursing on the host stack.
+// Until calls have a depth guard, reject even conditional cycles. Inspect
+// all call sites, including unused functions and short-circuited operands.
 pub fn cycle(borrow functions: [m::Body]) -> i64 {
     count: = array_len(functions);
     mut visiting: = array_repeat::<bool>(false, count);
