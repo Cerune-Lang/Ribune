@@ -83,7 +83,7 @@ Source spans count UTF-8 bytes. Machine offsets depend on the target and instruc
 2. [The checker](tests/bytes.ceru) parses the source, asks Sashimi for the moves and arithmetic instructions, and uses Symnexa to calculate relative branch and call displacements. Short branches must also fit in a signed byte.
 3. The checker changes one byte at a time in a private copy for each of the seven operations. It writes `bytes-ok.txt` only after detecting every change.
 
-Only this check needs the two libraries. CI pins the commits and uses [Cerune.lock](Cerune.lock) to check manifest and source hashes. The comparison covers expressions and calls to the print routine. The execution tests cover the platform-specific I/O routines.
+Only this check needs the two libraries. [CI](.github/workflows/native.yml) checks out the manifests and Cerune sources from the commits above into `target/Sashimi` and `target/Symnexa`. [Cerune.lock](Cerune.lock) checks SHA-256 hashes including source line endings. For a local copy, keep the LF bytes stored in Git, for example with `git -c core.autocrlf=false archive`. The execution tests cover the platform-specific I/O routines.
 
 ## Scope and next steps
 

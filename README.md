@@ -83,7 +83,7 @@ Windows は `x86_64-pc-windows-msvc` を指定します。生成したコンパ�
 2. [照合プログラム](tests/bytes.ceru) が元の式を読み、Sashimi で即値と加減算の機械語を作り、Symnexa で分岐と呼出しの変位を計算します。短い分岐は符号付き8ビットに収まることも調べます。
 3. 7命令を一つずつ選び、コピーの1バイトを変更します。すべての変更を検出したときだけ `bytes-ok.txt` に表を保存します。
 
-通常のビルドはこの検査用の依存先を使いません。CI ではコミットを固定し、[Cerune.lock](Cerune.lock) で設定とソースの SHA-256 を確認します。検査の対象は式と出力関数への呼出しです。OS ごとの入出力処理は実行結果で確かめます。
+この検査だけが両ライブラリを使います。[CI](.github/workflows/native.yml) は上記コミットから `target/Sashimi` と `target/Symnexa` に設定と Cerune ソースを取得します。[Cerune.lock](Cerune.lock) はソースの改行も含めて SHA-256 を照合します。手元で展開するときも、`git -c core.autocrlf=false archive` などで Git に記録された LF を保ってください。OS ごとの入出力は実行結果で確かめます。
 
 ## 初版の範囲と次の段階
 
