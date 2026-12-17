@@ -213,6 +213,8 @@ fn reject(reason: string, at: i64) -> m::Program {
 }
 
 pub fn parse(text: string) -> m::Program {
+    open: = lex::unclosed_comment(text);
+    if open >= 0 { return reject("unterminated-block-comment", open); }
     names: = functions::index(text);
     if names.error != "" { return reject(names.error, names.at); }
     entry: = body(text, borrow names.headers, -1, 256);

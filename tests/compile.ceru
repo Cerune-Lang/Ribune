@@ -216,6 +216,7 @@ fn main() -> void {
     mut divisions: = "print(1";
     for (mut i: = 0; i < 254; i = i + 1) { divisions = concat(divisions, "/1"); }
     if !check("size", concat(divisions, ");"), "", "assembly-limit") { return; }
+    if !check("opencomment", "// 港\r\nprint(1); /* outer /* inner */", "", "unterminated-block-comment byte=18") { return; }
     if !check("empty", "", "", "expected-statement byte=0") { return; }
     if !check("incomplete", "print(8);print(1+);", "", "expected-operand byte=17") { return; }
     if !check("range", "print(9223372036854775808);", "", "literal-out-of-range byte=6") { return; }

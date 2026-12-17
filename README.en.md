@@ -54,6 +54,14 @@ target/stage1/program --check < examples/beacons.ceru
 
 The 58 internal operations include ten labels. Use the regular build and execution steps to check assembly size and program output. The input limit is 16 KiB including CR and LF. When a newline fills the last byte, one more read checks for EOF. Input failures stop with a Cerune input diagnostic. Syntax and type errors use the same `ribune-v1 error` and source offset as file input.
 
+[Comment handling](src/lex.ceru) follows the [Cerune development version](https://github.com/Cerune-Lang/Cerune/pull/589). `//` runs to the end of the line. A block comment ends at the matching `*/`. The [loop test](Cerune.test.toml) puts a brace and a nested `/* // */` inside a comment. The loop still takes 13 operations.
+
+```cerune
+print(1); /* outer /* inner */
+```
+
+The outer comment is still open, so `--check` reports `ribune-v1 error unterminated-block-comment byte=10`. The offset counts UTF-8 bytes from zero.
+
 ## What changes after a copy?
 
 [The ship log](examples/ships.ceru) saves the count just after the arrivals in `snapshot`. Use `examples/ships.ceru` as input in the steps above. It prints the current count, the saved count, the initial count and the change since the snapshot, in order (`17`, `20`, `15`, `-3`).
@@ -133,7 +141,7 @@ The first `continue;` spans bytes `138..147` with LF line endings. Look it up in
 | --- | --- |
 | [Parser tests](tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` compares instruction counts, spans and errors on four routes. |
 | [Registration](tests/configure.ceru) | Lists executables, working directories, timeouts and output limits for each phase. |
-| [Instruction comparison](tests/compile.ceru) | Runs **Ribuné itself** on Native, HIR, MIR, SSA and VM. Checks complete assembly for a given target, 48 rejected cases including size limits and exclusive creation. |
+| [Instruction comparison](tests/compile.ceru) | Runs **Ribuné itself** on Native, HIR, MIR, SSA and VM. Checks complete assembly for a given target, 49 rejected cases including size limits and exclusive creation. |
 | Clang | Assembles and links the output of the native Ribuné compiler. It provides an independent reference for future Cerune tools. |
 | [Execution comparison](tests/execute.ceru) | Runs 18 executables and compares output, exit status, failure reason and position with both the Rust compiler's default executor and expected results. |
 
@@ -153,7 +161,7 @@ The CI artifact name starts with `stage1-` followed by the target, Cerune versio
 
 | Step | What to look for |
 | --- | --- |
-| [Parser](src/parser.ceru) | Collects [function signatures](src/functions.ceru) before parsing [statements](src/statement.ceru), branches and loops. In [expressions](src/expr.ceru), arithmetic binds first, followed by ordered comparisons, equality, logical AND and logical OR. Keeps UTF-8 byte offsets while skipping whitespace and `//` comments. |
+| [Parser](src/parser.ceru) | Collects [function signatures](src/functions.ceru) before parsing [statements](src/statement.ceru), branches and loops. In [expressions](src/expr.ceru), arithmetic binds first, followed by ordered comparisons, equality, logical AND and logical OR. Keeps UTF-8 byte offsets while skipping whitespace, `//` comments and nested `/* ... */` comments. |
 | [Instruction selection](src/x64.ceru) | In the harbour example, `# rb 1 bytes=40..46` in `program.s` identifies `15 + 5`. The following `addq` performs the addition and `jo` checks overflow. |
 | [Output](src/runtime.ceru) | Prints decimal integers and `true` or `false`. Sends the remaining bytes after a short write via Windows `_write` or Linux `write`. |
 
