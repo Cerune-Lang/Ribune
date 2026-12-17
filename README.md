@@ -24,7 +24,7 @@ input.ceru ──▶ 式と文を読む ──▶ x86-64 命令を選ぶ ──�
                                                 実行結果 17, -3
 ```
 
-最初のビルドには Rust 版の配布バイナリを使います。生成した Ribuné が式の読取りから命令の選択までを行います。自分自身のソースをコンパイルする第2世代の検証は今後の課題です。
+最初のビルドには Rust 版 Cerune の配布版または開発版を使います。生成した Ribuné が式の読取りから命令の選択までを行います。自分自身のソースをコンパイルする第2世代の検証は今後の課題です。
 
 ## 動かす
 
@@ -67,11 +67,29 @@ Windows は `x86_64-pc-windows-msvc` を指定します。生成したコンパ�
 
 [桁あふれの例](examples/overflow.ceru)は `7` を表示し、標準エラーに `ribune-v1 integer-overflow bytes=16..39` を書いて終了コード1で止まります。位置は先頭を0として、末尾のバイトを含まない範囲です。
 
+## 機械語から元の式をたどる
+
+[検証用プロジェクト](Cerune.bytes.toml) では、港の例の7命令を [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/23bd5c67a4e8ba0d3b9ab10f0c7392679810ade6) と [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/05762cedfa37a1c550d732c2ab67402fcac12676) の Cerune 製ライブラリで照合します。CI の `instruction-offsets-…` にある表の読み方を、Windows の計測例で示します。
+
+```text
+ソースの範囲    式          main からの位置     桁あふれ時の移動先
+   40..46       15 + 5       54                 145
+                              └─ movabsq → addq → jo
+```
+
+ソース位置は UTF-8 のバイト数で数えます。機械語の位置は対象OSや命令の長さによって変わります。移動先の欄は、表示なら出力関数、整数の読込みなら0です。
+
+1. [検査用のコピー](tests/compile.ceru) の末尾に、Clang が計算する命令と移動先の位置を付けます。両OSで同じ手順で取り出せるよう、このコピーは ELF の `.text` として読みます。実行ファイルには元のアセンブリを使います。
+2. [照合プログラム](tests/bytes.ceru) が元の式を読み、Sashimi で即値と加減算の機械語を作り、Symnexa で分岐と呼出しの変位を計算します。短い分岐は符号付き8ビットに収まることも調べます。
+3. 7命令を一つずつ選び、コピーの1バイトを変更します。すべての変更を検出したときだけ `bytes-ok.txt` に表を保存します。
+
+通常のビルドはこの検査用の依存先を使いません。CI ではコミットを固定し、[Cerune.lock](Cerune.lock) で設定とソースの SHA-256 を確認します。検査の対象は式と出力関数への呼出しです。OS ごとの入出力処理は実行結果で確かめます。
+
 ## 初版の範囲と次の段階
 
 - 読込みは `input.ceru`（UTF-8、16 KiB まで）、出力は新規の `program.s`（128 KiB まで）。整数リテラルは 0〜9223372036854775807。各リテラルと各表示を1命令と数え、最大256命令です。
 - 入力の誤りは `ribune-v1 error` と理由、該当するバイト位置で返します。コンパイラが結果を返したときの終了コードは成功・入力エラーともに0です。呼出し元は新しい作業フォルダで `ribune-v1 ok` と出力ファイルの両方を確認します。
-- 次は変数名と型、関数、分岐、反復を順に追加し、Ribuné 内の小さな関数から再コンパイルを試します。機械語と Object の生成は [Sashimi](https://github.com/Cerune-Lang/Sashimi)、リンクは [Symnexa](https://github.com/Cerune-Lang/Symnexa) の Cerune 実装で担う計画です。現在は両方とも Rust で実装されています。
+- 次は変数名と型、関数、分岐、反復を順に追加し、Ribuné 内の小さな関数から再コンパイルを試します。機械語と Object の生成は [Sashimi](https://github.com/Cerune-Lang/Sashimi)、リンクは [Symnexa](https://github.com/Cerune-Lang/Symnexa) の Cerune 実装で担う計画です。現在、上の照合には両ライブラリの Cerune 版を使い、実行ファイルの組立てとリンクには Clang を使います。
 - Ouroboros では世代管理、生成履歴、起動回数や時間の上限、比較経路の選択を扱います。
 
 ## ライセンス

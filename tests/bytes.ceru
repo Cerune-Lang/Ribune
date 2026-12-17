@@ -1,0 +1,107 @@
+import "std:fs" as fs;
+import "std:fs::bytes" as binary;
+import "../src/parser.ceru" as parser;
+import "../src/x64.ceru" as x64;
+import "pkg:assembler::x64" as isa;
+import "pkg:linker::pc32" as pc32;
+
+fn offset(borrow code: [u8], at: i64) -> i64 {
+    mut n: = 0;
+    for (mut i: = 3; i >= 0; i = i - 1) { n = n * 256 + i64(code[at + i]); }
+    return n;
+}
+
+fn instruction(borrow code: [u8], at: i64, op: isa::Instruction) -> bool {
+    match isa::encode(op) {
+        isa::Encoding::InvalidRegister { number: id } => { return false; },
+        isa::Encoding::Bytes { data: expected } => {
+            if at + array_len(expected) > array_len(code) { return false; }
+            for (mut i: = 0; i < array_len(expected); i = i + 1) {
+                if code[at + i] != expected[i] { return false; }
+            }
+            return true;
+        },
+    }
+}
+
+// The branch is relative to the byte after the displacement field.
+fn relative(borrow code: [u8], field: i64, width: i64, target: i64) -> bool {
+    if target >= array_len(code) || field + width > array_len(code) { return false; }
+    match pc32::encode(target - field, -width) {
+        pc32::Field::Overflow {} => { return false; },
+        pc32::Field::Value { displacement: d, bytes: expected } => {
+            if width == 1 && (d < -128 || d > 127) { return false; }
+            for (mut i: = 0; i < width; i = i + 1) {
+                if code[field + i] != expected[i] { return false; }
+            }
+            return true;
+        },
+    }
+}
+
+fn check(op: parser::Instruction, borrow code: [u8], at: i64, target: i64) -> bool {
+    if at >= array_len(code) { return false; }
+    mut arithmetic: = isa::Instruction::Add64 { src: 10u8, dst: 0u8 };
+    match op.action {
+        parser::Action::Load {} => {
+            return instruction(borrow code, at, isa::Instruction::MovAbs64 { value: u64(op.value), dst: 0u8 });
+        },
+        parser::Action::Print {} => {
+            return code[at] == 232 && relative(borrow code, at + 1, 4, target);
+        },
+        parser::Action::Add {} => {},
+        parser::Action::Subtract {} => { arithmetic = isa::Instruction::Sub64 { src: 10u8, dst: 0u8 }; },
+    }
+    load: = isa::Instruction::MovAbs64 { value: u64(op.value), dst: 10u8 };
+    if !instruction(borrow code, at, load)
+        || !instruction(borrow code, at + 10, arithmetic) { return false; }
+    jump: = at + 13;
+    if jump + 2 > array_len(code) { return false; }
+    if code[jump] == 112 { return relative(borrow code, jump + 1, 1, target); }
+    return code[jump] == 15 && code[jump + 1] == 128 && relative(borrow code, jump + 2, 4, target);
+}
+
+fn main() -> void {
+    program: = parser::parse(fs::read_text("harbour.ceru", 16384));
+    data: = binary::read_bytes("probe.bin", 16384);
+    count: = array_len(program.code);
+    table: = array_len(data) - 8 * count;
+    if program.error != "" || count != 7 || table <= 0 { print("invalid probe"); return; }
+    mut report: = "source-start source-end instruction target\n";
+    mut previous: = -1;
+    mut trial: [u8] = data;
+    for (mut i: = 0; i < count; i = i + 1) {
+        at: = offset(borrow data, table + i * 8);
+        target: = offset(borrow data, table + i * 8 + 4);
+        op: = program.code[i];
+        print([op.start, op.end, at, target]);
+        if at <= previous || !check(op, borrow data[0..table], at, target) {
+            print("machine code mismatch");
+            return;
+        }
+        // Check one corrupted byte per source operation on a private copy.
+        mut change: = at;
+        match op.action {
+            parser::Action::Load {} => { change = at + 2; },
+            parser::Action::Print {} => { change = at + 1; },
+            parser::Action::Add {} => {
+                change = at + 14;
+                if data[at + 13] == 15 { change = change + 1; }
+            },
+            parser::Action::Subtract {} => { change = at + 11; },
+        }
+        trial[change] = data[change] ^ 1;
+        if check(op, borrow trial[0..table], at, target) {
+            print("missed mutation at byte");
+            print(change);
+            return;
+        }
+        trial[change] = data[change];
+        for (field: i64 in [op.start, op.end, at]) {
+            report = concat(report, concat(x64::decimal(field), " "));
+        }
+        report = concat(report, concat(x64::decimal(target), "\n"));
+        previous = at;
+    }
+    fs::write_new("bytes-ok.txt", report, 1024);
+}

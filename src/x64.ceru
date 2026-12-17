@@ -39,6 +39,7 @@ pub fn emit(program: p::Program, windows: bool) -> string {
         label: = decimal(i);
         bytes: = span(op);
         text = concat(text, concat("# rb ", concat(label, concat(" bytes=", concat(bytes, "\n")))));
+        text = concat(text, concat(".Lrb", concat(label, ":\n")));
         mut arithmetic: = "";
         match op.action {
             p::Action::Load {} => {

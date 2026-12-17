@@ -1,0 +1,32 @@
+{
+  "schema": "cerune-local-dependencies-v1",
+  "dependencies": {
+    "assembler": "target/Sashimi",
+    "linker": "target/Symnexa"
+  },
+  "packages": {
+    "target/Sashimi": {
+      "name": "sashimi",
+      "version": null,
+      "manifest_sha256": "4acc29902bff70be93f63fcf7b00c056e0253ddfb3571c41df6554d69761e5f5",
+      "dependencies": {},
+      "libraries": {
+        "x64": "target/Sashimi/cerune/x64.ceru"
+      }
+    },
+    "target/Symnexa": {
+      "name": "symnexa",
+      "version": null,
+      "manifest_sha256": "7f3a9b67b0ab98fc974b17753c26063a64ac33542134703c5929038379880c78",
+      "dependencies": {},
+      "libraries": {
+        "pc32": "target/Symnexa/examples/pc32/lib/pc32.ceru"
+      }
+    }
+  },
+  "sources": {
+    "target/Sashimi/cerune/x64.ceru": "767ad2ecac1b71a32e3ebc03a40bcdd8b9bc49913d582fa9ec9e43f435487e3f",
+    "target/Symnexa/examples/pc32/lib/pc32.ceru": "c5d0c70640e3c4f9ff4deee0859bc846a8cba75d2c109ef886d1bc269111a3ca"
+  },
+  "imports": {}
+}

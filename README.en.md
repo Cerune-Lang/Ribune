@@ -24,7 +24,7 @@ input.ceru ──▶ parse expressions ──▶ select x86-64 instructions ─�
                                                               output 17, -3
 ```
 
-The first build uses the released Rust compiler. The resulting Ribuné executable parses the input and selects the instructions. Compiling Ribuné itself to produce stage 2 is a future milestone.
+The first build uses a release or development build of the Rust implementation of Cerune. The resulting Ribuné executable parses the input and selects the instructions. Compiling Ribuné itself to produce stage 2 is a future milestone.
 
 ## Run it
 
@@ -67,11 +67,29 @@ Only a full pass creates `stage1/verified.txt`. CI starts in a fresh directory a
 
 The [overflow example](examples/overflow.ceru) prints `7`, writes `ribune-v1 integer-overflow bytes=16..39` to stderr and exits with status 1. Offsets start at zero and exclude the end byte.
 
+## Trace machine code back to an expression
+
+The [byte comparison project](Cerune.bytes.toml) checks seven operations from the harbour example with the Cerune libraries from [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/23bd5c67a4e8ba0d3b9ab10f0c7392679810ade6) and [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/05762cedfa37a1c550d732c2ab67402fcac12676). Here is one row from the `instruction-offsets-…` CI artifact on Windows.
+
+```text
+Source span   Expression     Offset from main    Overflow target
+   40..46       15 + 5       54                  145
+                              └─ movabsq → addq → jo
+```
+
+Source spans count UTF-8 bytes. Machine offsets depend on the target and instruction lengths. The target column shows the print routine for a call and zero for a load.
+
+1. [The probe](tests/compile.ceru) appends label differences to a copy of the generated assembly. Clang resolves the offsets. Both hosts use ELF to extract the probe's `.text` bytes. The executable uses the original assembly.
+2. [The checker](tests/bytes.ceru) parses the source, asks Sashimi for the moves and arithmetic instructions, and uses Symnexa to calculate relative branch and call displacements. Short branches must also fit in a signed byte.
+3. The checker changes one byte at a time in a private copy for each of the seven operations. It writes `bytes-ok.txt` only after detecting every change.
+
+Only this check needs the two libraries. CI pins the commits and uses [Cerune.lock](Cerune.lock) to check manifest and source hashes. The comparison covers expressions and calls to the print routine. The execution tests cover the platform-specific I/O routines.
+
 ## Scope and next steps
 
 - The compiler reads `input.ceru` (UTF-8, up to 16 KiB) and creates a new `program.s` (up to 128 KiB). Literals range from 0 to 9223372036854775807. Each literal and each print count as one of the 256 instructions available.
 - For rejected input the compiler returns `ribune-v1 error`, a reason and a byte offset when applicable. Both a successful compilation and a reported input error return status 0. Callers use a fresh directory and check for both `ribune-v1 ok` and a new output file.
-- Next, support variable names and types, functions, branches and loops, then try recompiling small functions from Ribuné. The plan is to implement machine code and object generation in [Sashimi](https://github.com/Cerune-Lang/Sashimi) and linking in [Symnexa](https://github.com/Cerune-Lang/Symnexa) using Cerune. Both currently use Rust.
+- Next, support variable names and types, functions, branches and loops, then try recompiling small functions from Ribuné. The plan is to implement machine code and object generation in [Sashimi](https://github.com/Cerune-Lang/Sashimi) and linking in [Symnexa](https://github.com/Cerune-Lang/Symnexa) using Cerune. The check above uses both Cerune libraries. Clang still assembles and links the executable.
 - Ouroboros will manage generations, provenance, launch and time limits, and route selection.
 
 ## License

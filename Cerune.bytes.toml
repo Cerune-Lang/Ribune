@@ -1,0 +1,20 @@
+schema = 1
+
+[project]
+name = "ribune-bytes"
+lock-dependencies = true
+
+[sources]
+roots = ["src", "tests"]
+
+[dependencies.assembler]
+path = "target/Sashimi"
+package = "sashimi"
+
+[dependencies.linker]
+path = "target/Symnexa"
+package = "symnexa"
+
+[targets.bytes]
+kind = "application"
+entry = "tests/bytes.ceru"

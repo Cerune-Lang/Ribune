@@ -1,5 +1,7 @@
 import "std:fs" as fs;
 import "common.ceru" as test;
+import "../src/parser.ceru" as parser;
+import "../src/x64.ceru" as x64;
 
 fn compile(route: string, source: string, output: string) -> test::Result {
     triple: = test::arg(0);
@@ -25,6 +27,26 @@ fn contains(text: string, part: string) -> bool {
         if j == byte_len(part) { return true; }
     }
     return false;
+}
+
+// Clang resolves these label differences after choosing short or near jumps.
+// Append them only to the unlinked probe. Each operation gets two u32 offsets.
+fn probe(source: string, native: string) -> void {
+    program: = parser::parse(source);
+    mut text: = native;
+    for (mut i: = 0; i < array_len(program.code); i = i + 1) {
+        label: = x64::decimal(i);
+        text = concat(text, concat(".long .Lrb", concat(label, " - main, ")));
+        mut target: = "main";
+        match program.code[i].action {
+            parser::Action::Load {} => {},
+            parser::Action::Add {} => { target = concat(".Loverflow", label); },
+            parser::Action::Subtract {} => { target = concat(".Loverflow", label); },
+            parser::Action::Print {} => { target = "rb_print"; },
+        }
+        text = concat(text, concat(target, " - main\n"));
+    }
+    fs::write_new("probe.s", text, 16384);
 }
 
 fn check(name: string, source: string, instructions: string, reason: string) -> bool {
@@ -59,6 +81,7 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
     }
     if name == "harbour" {
         if !contains(native, "# rb 1 bytes=40..46\n") { return false; }
+        probe(source, native);
         retry: = compile("native", file, "harbour-native.s");
         if retry.exit != 1 || retry.out != "" || fs::read_text("harbour-native.s", 131072) != native {
             return false;
