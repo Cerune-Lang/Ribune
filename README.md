@@ -41,14 +41,21 @@ clang --target="$target" target/input/program.s -o target/harbour
 target/harbour
 ```
 
-Windows では下の検証コマンドでビルドから実行まで確認できます。生成したコンパイラは `target/check/stage1/program.exe` です。
+Windows は `x86_64-pc-windows-msvc` を指定します。生成したコンパイラは `target/stage1/program.exe` です。ターゲットの後に入力名と出力名を指定できます。既定は `input.ceru` と `program.s` です。
 
-| 環境 | 検証コマンド |
+## 検証の流れ
+
+[Windows と Linux の CI](.github/workflows/native.yml) は次の順で Cerune プログラムと Clang を起動します。
+
+| 担当 | 検査すること |
 | --- | --- |
-| Windows | `python scripts/check_native.py --target x86_64-pc-windows-msvc --out target/check` |
-| Linux | `python3 scripts/check_native.py --target x86_64-unknown-linux-gnu --out target/check` |
+| [パーサーのテスト](tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` で命令数・位置・エラーを4経路で照合 |
+| [実行先の登録](tests/configure.ceru) | 生成と実行に必要なコマンド、作業場所、時間と出力量の上限を指定 |
+| [命令の比較](tests/compile.ceru) | Native・HIR・MIR・SSA・VM で **Ribuné 自身**を動かす。同一ターゲットで出力したアセンブリの全文、誤った入力6例、上書き拒否を確認 |
+| Clang | Native 版 Ribuné が出力した命令を組み立ててリンク。今後の Cerune 製ツールと比較する基準 |
+| [実行の比較](tests/execute.ceru) | 5本の実行ファイルを起動。Rust 版 Cerune の通常実行と期待値の両方に対し、出力・終了状態・停止理由・位置を照合 |
 
-[検証スクリプト](scripts/check_native.py)は Python 3 で各ツールを起動します。Native・HIR・MIR・SSA・VM で **Ribuné 自身**を実行し、同じターゲットのアセンブリがバイト単位で一致するか調べます。組立て後のプログラムを実行し、Rust 版の通常実行と出力・終了状態・停止理由・位置を比較します。結果と SHA-256 は `target/check/results.json` に残ります。
+全項目に合格すると `stage1/verified.txt` を作ります。CI は毎回新しいフォルダを使い、このファイルが欠けたら失敗します。
 
 ## ソース位置をたどる
 
@@ -64,7 +71,8 @@ Windows では下の検証コマンドでビルドから実行まで確認でき
 
 - 読込みは `input.ceru`（UTF-8、16 KiB まで）、出力は新規の `program.s`（128 KiB まで）。整数リテラルは 0〜9223372036854775807。各リテラルと各表示を1命令と数え、最大256命令です。
 - 入力の誤りは `ribune-v1 error` と理由、該当するバイト位置で返します。コンパイラが結果を返したときの終了コードは成功・入力エラーともに0です。呼出し元は新しい作業フォルダで `ribune-v1 ok` と出力ファイルの両方を確認します。
-- 次は変数名と型、関数、分岐、反復を順に追加し、Ribuné 内の小さな関数から再コンパイルを試します。Ouroboros では世代管理、生成履歴、起動回数や時間の上限、比較経路の選択を扱います。
+- 次は変数名と型、関数、分岐、反復を順に追加し、Ribuné 内の小さな関数から再コンパイルを試します。機械語と Object の生成は [Sashimi](https://github.com/Cerune-Lang/Sashimi)、リンクは [Symnexa](https://github.com/Cerune-Lang/Symnexa) の Cerune 実装で担う計画です。現在は両方とも Rust で実装されています。
+- Ouroboros では世代管理、生成履歴、起動回数や時間の上限、比較経路の選択を扱います。
 
 ## ライセンス
 

@@ -1,0 +1,40 @@
+import "common.ceru" as test;
+import "std:fs" as fs;
+
+fn check(name: string, output: string, stop: string) -> bool {
+    source: = concat(test::arg(0), concat("/", concat(name, ".ceru")));
+    reference: = test::run("reference", array_copy(["run", source, "--diagnostic-format", "runtime-v1"]));
+    generated: = test::run(name, array_repeat::<string>("", 0));
+    if generated.out != output || reference.out != output {
+        print(concat("output mismatch ", name));
+        return false;
+    }
+    if stop == "" {
+        if reference.exit != 0 || generated.exit != 0 || reference.err != "" || generated.err != "" {
+            print(concat("unexpected stop ", name));
+            return false;
+        }
+    } else {
+        expected: = concat("cerune: runtime-v1 code=integer-overflow node=3 bytes=", concat(stop, "\n"));
+        actual: = concat("ribune-v1 integer-overflow bytes=", concat(stop, "\n"));
+        if reference.exit != 1 || generated.exit != 1 || reference.err != expected || generated.err != actual {
+            print(concat("wrong stop ", name));
+            return false;
+        }
+    }
+    print(concat("verified ", name));
+    return true;
+}
+
+fn main() -> void {
+    summary: = fs::read_text("compiled.txt", 128);
+    if summary != "5 routes, 5 programs, 6 rejections\n" { return; }
+    if !check("harbour", "17\n-3\n", "") { return; }
+    if !check("limits", "0\n9223372036854775807\n-9223372036854775808\n", "") { return; }
+    if !check("overflow", "7\n", "16..39") { return; }
+    if !check("underflow", "12\n", "26..49") { return; }
+    mut lines: = "";
+    for (mut i: = 0; i < 128; i = i + 1) { lines = concat(lines, "1\n"); }
+    if !check("full", lines, "") { return; }
+    fs::write_new("verified.txt", concat(summary, "harbour 17 -3\nlimits 0 MAX MIN\nfull 128 lines\noverflow 7 bytes=16..39\nunderflow 12 bytes=26..49\n"), 256);
+}

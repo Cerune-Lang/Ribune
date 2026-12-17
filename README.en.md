@@ -41,14 +41,21 @@ clang --target="$target" target/input/program.s -o target/harbour
 target/harbour
 ```
 
-On Windows the verification command below builds and runs the program. The compiler it produces is `target/check/stage1/program.exe`.
+On Windows use `x86_64-pc-windows-msvc`. The compiler is `target/stage1/program.exe`. An optional pair of file names after the target selects the input and output, defaulting to `input.ceru` and `program.s`.
 
-| Host | Verification command |
+## Verification
+
+[CI on Windows and Linux](.github/workflows/native.yml) runs Cerune programs and Clang in this order.
+
+| Step | What it checks |
 | --- | --- |
-| Windows | `python scripts/check_native.py --target x86_64-pc-windows-msvc --out target/check` |
-| Linux | `python3 scripts/check_native.py --target x86_64-unknown-linux-gnu --out target/check` |
+| [Parser tests](tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` compares instruction counts, spans and errors on four routes. |
+| [Registration](tests/configure.ceru) | Lists executables, working directories, timeouts and output limits for each phase. |
+| [Instruction comparison](tests/compile.ceru) | Runs **Ribuné itself** on Native, HIR, MIR, SSA and VM. Checks complete assembly for a given target, six invalid inputs and exclusive creation. |
+| Clang | Assembles and links the output of the native Ribuné compiler. It provides an independent reference for future Cerune tools. |
+| [Execution comparison](tests/execute.ceru) | Runs five executables and compares output, exit status, failure reason and position with both the Rust compiler's default executor and expected results. |
 
-The [Python 3 test driver](scripts/check_native.py) runs **Ribuné itself** on Native, HIR, MIR, SSA and VM. All five must emit byte-identical assembly for the same target. It assembles and runs the program, then checks output, exit status, failure reason and byte range against the Rust compiler's default executor. See `target/check/results.json` for results and SHA-256 digests.
+Only a full pass creates `stage1/verified.txt`. CI starts in a fresh directory and fails if that file is missing.
 
 ## Trace an expression
 
@@ -64,7 +71,8 @@ The [overflow example](examples/overflow.ceru) prints `7`, writes `ribune-v1 int
 
 - The compiler reads `input.ceru` (UTF-8, up to 16 KiB) and creates a new `program.s` (up to 128 KiB). Literals range from 0 to 9223372036854775807. Each literal and each print count as one of the 256 instructions available.
 - For rejected input the compiler returns `ribune-v1 error`, a reason and a byte offset when applicable. Both a successful compilation and a reported input error return status 0. Callers use a fresh directory and check for both `ribune-v1 ok` and a new output file.
-- Next, support variable names and types, functions, branches and loops, then try recompiling small functions from Ribuné. Ouroboros will manage generations, provenance, launch and time limits, and route selection.
+- Next, support variable names and types, functions, branches and loops, then try recompiling small functions from Ribuné. The plan is to implement machine code and object generation in [Sashimi](https://github.com/Cerune-Lang/Sashimi) and linking in [Symnexa](https://github.com/Cerune-Lang/Symnexa) using Cerune. Both currently use Rust.
+- Ouroboros will manage generations, provenance, launch and time limits, and route selection.
 
 ## License
 

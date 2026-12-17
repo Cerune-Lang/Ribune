@@ -1,0 +1,56 @@
+// Only explicit executable paths may enter the test process registrations.
+import "std:env" as env;
+import "std:string" as str;
+import "std:fs" as fs;
+
+fn path_arg(i: i64) -> string {
+    match env::arg(i) {
+        env::Argument::Missing {} => { return ""; },
+        env::Argument::Value { text: text } => {
+            mut data: = str::to_bytes(text);
+            for (mut k: = 0; k < array_len(data); k = k + 1) {
+                if data[k] < 32u8 || data[k] == 34u8 { return ""; }
+                if data[k] == 92u8 { data[k] = 47u8; }
+            }
+            return str::from_utf8(data);
+        },
+    }
+}
+
+fn target(name: string, path: string, dir: string) -> string {
+    head: = concat("{\"name\":\"", concat(name, "\",\"executable\":\""));
+    tail: = concat(dir, "\",\"environment\":[]}");
+    return concat(head, concat(path, concat("\",\"directory\":\"", tail)));
+}
+
+fn main() -> void {
+    triple: = path_arg(0);
+    root: = path_arg(1);
+    compiler: = path_arg(2);
+    folder: = path_arg(3);
+    mut platform: = "windows";
+    mut suffix: = ".exe";
+    if triple == "x86_64-unknown-linux-gnu" {
+        platform = "linux";
+        suffix = "";
+    } else if triple != "x86_64-pc-windows-msvc" { print("invalid target"); return; }
+    if root == "" || compiler == "" || folder == "" { print("invalid path"); return; }
+    mut prefix: = concat("{\"schema\":\"cerune-process-v1\",\"platform\":\"", concat(platform, "\""));
+    if platform == "linux" {
+        supervisor: = path_arg(4);
+        if supervisor == "" { print("missing supervisor"); return; }
+        prefix = concat(prefix, concat(",\"linux_supervisor\":\"", concat(supervisor, "\"")));
+    }
+    prefix = concat(prefix, ",\"limits\":{\"arguments\":16,\"argument_bytes\":8192,\"stdin_bytes\":16,\"output_bytes\":8192,\"timeout_ms\":30000,\"cleanup_timeout_ms\":5000},\"transfer_bytes\":65536,\"targets\":[");
+    prefix = concat(prefix, target("reference", compiler, root));
+    bin: = concat(folder, "/program");
+    builder: = target("stage1", concat(bin, suffix), root);
+    fs::write_new("compile.json", concat(prefix, concat(",", concat(builder, "]}"))), 32768);
+    mut execute: = prefix;
+    names: = ["harbour", "limits", "full", "overflow", "underflow"];
+    for (mut i: = 0; i < array_len(names); i = i + 1) {
+        file: = concat(folder, concat("/", concat(names[i], suffix)));
+        execute = concat(execute, concat(",", target(names[i], file, root)));
+    }
+    fs::write_new("execute.json", concat(execute, "]}"), 32768);
+}
