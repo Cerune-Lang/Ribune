@@ -1,0 +1,6 @@
+schema = 1
+
+[native]
+application = "ribune"
+required-tests = ["parser", "loop", "reject"]
+candidate-test = "loop"

@@ -43,6 +43,17 @@ target/harbour
 
 On Windows use `x86_64-pc-windows-msvc`. The compiler is `target/stage1/program.exe`. An optional pair of file names after the target selects the input and output, defaulting to `input.ceru` and `program.s`.
 
+## Check a program before generating assembly
+
+`--check` reads UTF-8 source from standard input and checks names, types and branch destinations. Try it with the executable above. It needs no file access grant.
+
+```sh
+target/stage1/program --check < examples/beacons.ceru
+# ribune-v1 checked instructions=58
+```
+
+The 58 internal operations include ten labels. Use the regular build and execution steps to check assembly size and program output. The input limit is 16 KiB including CR and LF. When a newline fills the last byte, one more read checks for EOF. Input failures stop with a Cerune input diagnostic. Syntax and type errors use the same `ribune-v1 error` and source offset as file input.
+
 ## What changes after a copy?
 
 [The ship log](examples/ships.ceru) saves the count just after the arrivals in `snapshot`. Use `examples/ships.ceru` as input in the steps above. It prints the current count, the saved count, the initial count and the change since the snapshot, in order (`17`, `20`, `15`, `-3`).
@@ -127,6 +138,16 @@ The first `continue;` spans bytes `138..147` with LF line endings. Look it up in
 | [Execution comparison](tests/execute.ceru) | Runs 18 executables and compares output, exit status, failure reason and position with both the Rust compiler's default executor and expected results. |
 
 Only a full pass creates `stage1/verified.txt`. CI starts in a fresh directory and fails if that file is missing.
+
+### Check the source and executable for stage 1
+
+The [verification plan](Cerune.release.toml) runs the parser suite, a loop and a misplaced `break` on four routes each. It then gives the loop to the built compiler and checks that it reports 13 operations. Continue the Linux example above with a fresh receipt filename.
+
+```sh
+cerune project release verify --manifest Cerune.toml --tests Cerune.test.toml --release Cerune.release.toml --target "$target" --allow-read . --build target/stage1 --receipt target/stage1-verification.json
+```
+
+The CI artifact name starts with `stage1-` followed by the target, Cerune version, kit SHA-256 and tested Git commit. In the JSON `candidate` object, `source_sha256` identifies the Ribuné source, `sha256` the executable and `observed` the result. Check each platform's executable against its own receipt.
 
 ## Trace an expression
 

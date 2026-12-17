@@ -70,6 +70,11 @@ jobs:
         run: >-
           cerune project build native ribune --manifest Cerune.toml --allow-read .
           --target ${{ matrix.triple }} --linker "${{ matrix.linker }}" -o stage1
+      - name: Verify the stage 1 compiler against its source and executable hashes
+        run: >-
+          cerune project release verify --manifest Cerune.toml --tests Cerune.test.toml
+          --release Cerune.release.toml --target ${{ matrix.triple }} --allow-read .
+          --build stage1 --receipt target/stage1-verification.json
       - name: Register the compiler and test executables
         run: >-
           cerune run tests/configure.ceru --file-root stage1 -- ${{ matrix.triple }}
@@ -117,6 +122,11 @@ jobs:
         run: >-
           cerune run-vm tests/execute.ceru --file-root stage1 --process-config stage1/execute.json
           -- "${{ github.workspace }}/stage1"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stage1-${{ matrix.triple }}-cerune-${{ steps.kit.outputs.version }}-${{ steps.kit.outputs.sha256 }}-${{ github.sha }}
+          path: target/stage1-verification.json
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: verified-${{ matrix.triple }}

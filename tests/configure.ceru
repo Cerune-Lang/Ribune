@@ -41,7 +41,7 @@ fn main() -> void {
         if supervisor == "" { print("missing supervisor"); return; }
         prefix = concat(prefix, concat(",\"linux_supervisor\":\"", concat(supervisor, "\"")));
     }
-    prefix = concat(prefix, ",\"limits\":{\"arguments\":16,\"argument_bytes\":8192,\"stdin_bytes\":16,\"output_bytes\":8192,\"timeout_ms\":30000,\"cleanup_timeout_ms\":5000},\"transfer_bytes\":65536,\"targets\":[");
+    prefix = concat(prefix, ",\"limits\":{\"arguments\":16,\"argument_bytes\":8192,\"stdin_bytes\":16385,\"output_bytes\":8192,\"timeout_ms\":30000,\"cleanup_timeout_ms\":5000},\"transfer_bytes\":65536,\"targets\":[");
     prefix = concat(prefix, target("reference", compiler, root));
     bin: = concat(folder, "/program");
     builder: = target("stage1", concat(bin, suffix), root);

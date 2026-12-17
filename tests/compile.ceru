@@ -113,7 +113,33 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
     return true;
 }
 
+fn check_input(input: [u8], expected: string) -> bool {
+    result: = test::run_input("stage1", array_copy(["--check"]), input);
+    if result.exit != 0 || result.err != "" || result.out != expected {
+        print("unexpected --check result");
+        print(array_len(input));
+        print(result.out);
+        print(result.err);
+        return false;
+    }
+    return true;
+}
+
+fn check_limits() -> bool {
+    // 16 KiB with a final LF forces another read at the exact limit.
+    mut input: = array_repeat::<u8>(32u8, 16384);
+    start: = "print(1);//";
+    for (mut i: = 0; i < byte_len(start); i = i + 1) { input[i] = start[i]; }
+    input[16383] = 10u8;
+    if !check_input(input, "ribune-v1 checked instructions=2\n") { return false; }
+    if !check_input(array_append(input, 10u8), "ribune-v1 error source-limit byte=16384\n") {
+        return false;
+    }
+    return check_input(array_repeat::<u8>(0u8, 0), "ribune-v1 error expected-statement byte=0\n");
+}
+
 fn main() -> void {
+    if !check_limits() { return; }
     if !check("harbour", "// 灯台から見える船の数\nprint(15 + 5 - 3);\nprint(9 - 12);\n", "7", "") { return; }
     if !check("limits", "// .globl injected_label\nprint(0);print(9223372036854775807);print(0-9223372036854775807-1);", "8", "") { return; }
     if !check("overflow", "print(7);\nprint(9223372036854775807 + 1);\n", "5", "") { return; }

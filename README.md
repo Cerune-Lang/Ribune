@@ -43,6 +43,17 @@ target/harbour
 
 Windows は `x86_64-pc-windows-msvc` を指定します。生成したコンパイラは `target/stage1/program.exe` です。ターゲットの後に入力名と出力名を指定できます。既定は `input.ceru` と `program.s` です。
 
+## アセンブリを作る前に調べる
+
+`--check` は標準入力から UTF-8 のソースを読み、名前、型、分岐先を調べます。上の手順で作った実行ファイルに、ファイルへのアクセス権を渡さずに試せます。
+
+```sh
+target/stage1/program --check < examples/beacons.ceru
+# ribune-v1 checked instructions=58
+```
+
+58は分岐先のラベル10個を含む内部命令数です。表示する値やアセンブリのサイズは通常の生成・実行で確認します。入力の上限は CR と LF を含む16 KiB です。改行を含めて上限ちょうどのときは次の読取りで EOF を確かめます。入力の読取りに失敗すると Cerune の入力診断で停止します。構文や型の誤りはファイル入力と同じ `ribune-v1 error` と位置で返します。
+
 ## コピーした値はいつ変わるか
 
 [船の出入りを記録する例](examples/ships.ceru)では、入港した時点の船の数を `snapshot` に残します。上の手順の入力を `examples/ships.ceru` に替えると、現在の数、入港直後の数、初期値、入港直後からの増減の順に `17`、`20`、`15`、`-3` が出ます。
@@ -127,6 +138,16 @@ while の continue ─────────────▶ 条件
 | [実行の比較](tests/execute.ceru) | 18本の実行ファイルを起動。Rust 版 Cerune の通常実行と期待値の両方に対し、出力・終了状態・停止理由・位置を照合 |
 
 全項目に合格すると `stage1/verified.txt` を作ります。CI は毎回新しいフォルダを使い、このファイルが欠けたら失敗します。
+
+### 第1世代を作ったソースと実行ファイルを確かめる
+
+[検証計画](Cerune.release.toml)はパーサーの試験、反復、ループ外の `break` を4経路ずつ実行します。最後にビルドした実行ファイルにも反復の例を渡し、13命令と報告することを確かめます。上の Linux の例から続ける場合、記録の保存先には新しいファイル名を使います。
+
+```sh
+cerune project release verify --manifest Cerune.toml --tests Cerune.test.toml --release Cerune.release.toml --target "$target" --allow-read . --build target/stage1 --receipt target/stage1-verification.json
+```
+
+CI の `stage1-…` には対象、Cerune の版、配布キットの SHA-256、検証した Git コミットが順に入ります。中の JSON の `candidate` で、`source_sha256` が Ribuné のソース、`sha256` が実行ファイル、`observed` が実行結果です。OS ごとにビルドした実行ファイルを、それぞれの記録と照合できます。
 
 ## ソース位置をたどる
 

@@ -6,3 +6,21 @@ routes = ["hir", "mir", "ssa", "vm"]
 [tests.parser.expect]
 termination = "normal"
 stdout = "4\n6\n10\n12\n9\nlet\ntrue\n8\n_a2\nfalse\n31\nexpected-operand\nexpected-semicolon\nliteral-out-of-range\nunknown-binding\n0\n0\n42\n7\n6\n2\nrecursive-call\n0\n0\n0\n0\n1\n2\n74\nblock-depth\n0\noutside-loop\nexpected-bool\noperand-type\nmissing-return\n"
+
+[tests.loop]
+target = "ribune"
+routes = ["hir", "mir", "ssa", "vm"]
+args = ["--check"]
+stdin = "mut n: = 3;\r\nwhile n > 0 { print(n); n = n - 1; }"
+[tests.loop.expect]
+termination = "normal"
+stdout = "ribune-v1 checked instructions=13\n"
+
+[tests.reject]
+target = "ribune"
+routes = ["hir", "mir", "ssa", "vm"]
+args = ["--check"]
+stdin = "// 港\r\nbreak;\n"
+[tests.reject.expect]
+termination = "normal"
+stdout = "ribune-v1 error outside-loop byte=8\n"
