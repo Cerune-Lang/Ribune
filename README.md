@@ -54,6 +54,14 @@ target/stage1/program --check < examples/beacons.ceru
 
 58は分岐先のラベル10個を含む内部命令数です。表示する値やアセンブリのサイズは通常の生成・実行で確認します。入力の上限は CR と LF を含む16 KiB です。改行を含めて上限ちょうどのときは次の読取りで EOF を確かめます。入力の読取りに失敗すると Cerune の入力診断で停止します。構文や型の誤りはファイル入力と同じ `ribune-v1 error` と位置で返します。
 
+[コメントの読み方](src/lex.ceru)は [Cerune 開発版](https://github.com/Cerune-Lang/Cerune/pull/589) に合わせています。`//` は行末まで、`/* ... */` は対応する `*/` まで読み飛ばします。[ループの試験](Cerune.test.toml)では、コメントに書いた `}` や入れ子の `/* // */` を読み飛ばし、元の13命令を保ちます。
+
+```cerune
+print(1); /* outer /* inner */
+```
+
+この例では外側が閉じていません。`--check` は `ribune-v1 error unterminated-block-comment byte=10` を返します。位置は入力の先頭を0とする UTF-8 のバイト数です。
+
 ## コピーした値はいつ変わるか
 
 [船の出入りを記録する例](examples/ships.ceru)では、入港した時点の船の数を `snapshot` に残します。上の手順の入力を `examples/ships.ceru` に替えると、現在の数、入港直後の数、初期値、入港直後からの増減の順に `17`、`20`、`15`、`-3` が出ます。
@@ -133,7 +141,7 @@ while の continue ─────────────▶ 条件
 | --- | --- |
 | [パーサーのテスト](tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` で命令数・位置・エラーを4経路で照合 |
 | [実行先の登録](tests/configure.ceru) | 生成と実行に必要なコマンド、作業場所、時間と出力量の上限を指定 |
-| [命令の比較](tests/compile.ceru) | Native・HIR・MIR・SSA・VM で **Ribuné 自身**を動かす。同一ターゲットで出力したアセンブリの全文、入力や生成サイズを理由に拒否する48例、上書き拒否を確認 |
+| [命令の比較](tests/compile.ceru) | Native・HIR・MIR・SSA・VM で **Ribuné 自身**を動かす。同一ターゲットで出力したアセンブリの全文、入力や生成サイズを理由に拒否する49例、上書き拒否を確認 |
 | Clang | Native 版 Ribuné が出力した命令を組み立ててリンク。今後の Cerune 製ツールと比較する基準 |
 | [実行の比較](tests/execute.ceru) | 18本の実行ファイルを起動。Rust 版 Cerune の通常実行と期待値の両方に対し、出力・終了状態・停止理由・位置を照合 |
 
@@ -153,7 +161,7 @@ CI の `stage1-…` には対象、Cerune の版、配布キットの SHA-256、
 
 | 場所 | 確認すること |
 | --- | --- |
-| [読取り](src/parser.ceru) | [関数名と引数](src/functions.ceru)を先に読み、[宣言・再代入・表示・戻り](src/statement.ceru)と分岐・反復を解析。[式](src/expr.ceru)では算術、大小比較、等値比較、論理積、論理和の順に優先。空白と `//` コメントを読み飛ばし、元の UTF-8 バイト位置を記録 |
+| [読取り](src/parser.ceru) | [関数名と引数](src/functions.ceru)を先に読み、[宣言・再代入・表示・戻り](src/statement.ceru)と分岐・反復を解析。[式](src/expr.ceru)では算術、大小比較、等値比較、論理積、論理和の順に優先。空白、`//` と `/* ... */` のコメントを読み飛ばし、元の UTF-8 バイト位置を記録 |
 | [命令選択](src/x64.ceru) | `program.s` の `# rb 1 bytes=40..46` は港の例の `15 + 5`。直後の `addq` で加算し、`jo` で桁あふれを検出 |
 | [表示](src/runtime.ceru) | 整数は10進表記、真偽値は `true` または `false` で表示。Windows の `_write` と Linux の `write` で短い書込みの残りを送る |
 

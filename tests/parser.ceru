@@ -46,4 +46,14 @@ fn main() -> void {
     print(parser::parse("while 1 {print(0);}").error);
     print(parser::parse("print(true || 0);").error);
     print(parser::parse("fn f(x:i64)->bool{if x==1{return true;}}").error);
+
+    marked: = parser::parse("// /*\r\n/* 港 /* ;} */ */ print(12/**// /* n */3);");
+    print(marked.error == "" && marked.entry.code[0].start == byte_len("// /*\r\n/* 港 /* ;} */ */ print("));
+    print(parser::parse("fn/**/f()->i64{/* } */ return 3;} print(f());").error == "");
+    print(parser::parse("pri/**/nt(1);").error != "");
+    open: = parser::parse("print(1); /*/");
+    print(open.error == "unterminated-block-comment" && open.at == 10 && open.count == 0);
+    mut deep_comment: = "/**/";
+    for (mut i: = 0; i < 64; i = i + 1) { deep_comment = concat("/*", concat(deep_comment, "*/")); }
+    print(parser::parse(concat(deep_comment, "print(1);")).count == 2);
 }
