@@ -1,3 +1,4 @@
+import "ascii.ceru" as ascii;
 import "std:string" as str;
 
 // Positions refer to UTF-8 bytes in the original input.
@@ -20,16 +21,10 @@ pub fn skip(text: string, from: i64) -> i64 {
     return pos;
 }
 
-pub fn digit(c: i64) -> bool { return c >= 48 && c <= 57; }
-
-pub fn initial(c: i64) -> bool {
-    return c == 95 || (65 <= c && c <= 90) || (97 <= c && c <= 122);
-}
-
 pub fn word(text: string, at: i64) -> string {
-    if !initial(peek(text, at)) { return ""; }
+    if !ascii::initial(peek(text, at)) { return ""; }
     mut end: = at + 1;
-    while initial(peek(text, end)) || digit(peek(text, end)) { end = end + 1; }
+    while ascii::initial(peek(text, end)) || ascii::digit(peek(text, end)) { end = end + 1; }
     mut bytes: = array_repeat::<u8>(0u8, end - at);
     for (mut i: = at; i < end; i = i + 1) { bytes[i - at] = text[i]; }
     return str::from_utf8(bytes);

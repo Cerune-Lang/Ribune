@@ -1,3 +1,4 @@
+import "width.ceru" as width;
 import "model.ceru" as p;
 import "layout.ceru" as layout;
 import "runtime.ceru" as rt;
@@ -5,8 +6,8 @@ import "std:string" as str;
 
 // Only nonnegative, parsed values and generated offsets reach the assembler.
 pub fn decimal(n: i64) -> string {
-    mut digits: [u8] = array_repeat::<u8>(0u8, 19);
-    mut pos: = 19;
+    mut pos: = width::decimal_width(n);
+    mut digits: [u8] = array_repeat::<u8>(0u8, pos);
     mut value: = n;
     while true {
         pos = pos - 1;
@@ -14,7 +15,7 @@ pub fn decimal(n: i64) -> string {
         value = value / 10;
         if value == 0 { break; }
     }
-    return str::from_utf8(array_copy_range(digits, pos, 19));
+    return str::from_utf8(digits);
 }
 
 fn span(op: p::Instruction) -> string {
@@ -70,6 +71,36 @@ fn argument(windows: bool, index: i64) -> string {
 
 fn restore(frame: string) -> string {
     return concat("  addq $", concat(frame, ", %rsp\n  retq\n"));
+}
+
+fn compare(relation: p::Relation) -> string {
+    match relation {
+        p::Relation::Equal {} => { return "sete"; },
+        p::Relation::NotEqual {} => { return "setne"; },
+        p::Relation::Less {} => { return "setl"; },
+        p::Relation::LessEqual {} => { return "setle"; },
+        p::Relation::Greater {} => { return "setg"; },
+        p::Relation::GreaterEqual {} => { return "setge"; },
+    }
+}
+
+fn branch(test: p::Test) -> string {
+    match test {
+        p::Test::Always {} => { return "  jmp "; },
+        p::Test::Zero {} => { return "  testq %rax, %rax\n  je "; },
+        p::Test::Nonzero {} => { return "  testq %rax, %rax\n  jne "; },
+    }
+}
+
+pub fn destination(role: p::Label, site: i64) -> string {
+    number: = decimal(site);
+    match role {
+        p::Label::Head {} => { return concat(".Lhead", number); },
+        p::Label::Leave {} => { return concat(".Lleave", number); },
+        p::Label::Step {} => { return concat(".Lstep", number); },
+        p::Label::Otherwise {} => { return concat(".Lotherwise", number); },
+        p::Label::Short {} => { return concat(".Lshort", number); },
+    }
 }
 
 // Private functions return the i64 in rax and an already-reported failure in edx.
@@ -133,6 +164,20 @@ fn emit_body(body: p::Body, windows: bool, id: i64, arity: i64, base: i64) -> st
             },
             p::Action::Store { slot: slot } => {
                 text = concat(text, concat("  movq %rax, ", concat(position(slot), "(%rsp)\n")));
+            },
+            p::Action::Compare { relation: relation, input: input } => {
+                text = concat(text, load(input, "%r10"));
+                text = concat(text, concat("  cmpq %r10, %rax\n  ", compare(relation)));
+                text = concat(text, " %al\n  movzbq %al, %rax\n");
+            },
+            p::Action::Jump { test: test, label: role, site: site } => {
+                text = concat(text, concat(branch(test), concat(destination(role, site), "\n")));
+            },
+            p::Action::Mark { label: role, site: site } => {
+                text = concat(text, concat(destination(role, site), ":\n"));
+            },
+            p::Action::PrintBool {} => {
+                text = concat(text, concat("  call rb_print_bool\n  testl %eax, %eax\n  jne ", concat(fail, "\n")));
             },
             p::Action::Print {} => {
                 text = concat(text, concat("  call rb_print\n  testl %eax, %eax\n  jne ", concat(fail, "\n")));

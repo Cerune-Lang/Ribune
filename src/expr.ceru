@@ -1,3 +1,4 @@
+import "ascii.ceru" as ascii;
 import "lex.ceru" as lex;
 import "model.ceru" as m;
 
@@ -5,25 +6,55 @@ import "model.ceru" as m;
 // For a plain operand the caller can use input directly in a binary operation.
 pub type Expr {
     code: [m::Instruction], at: i64, slots: i64,
-    plain: bool, input: m::Operand, error: string
+    plain: bool, boolean: bool, input: m::Operand, error: string
 }
 
 fn fail(reason: string, at: i64) -> Expr {
     return Expr { code: m::no_code(), at: at, slots: 0,
-        plain: false, input: m::Operand::Literal { value: 0 }, error: reason };
+        plain: false, boolean: false, input: m::Operand::Literal { value: 0 }, error: reason };
 }
 
-fn precedence(operator: i64) -> i64 {
-    if operator == 43 || operator == 45 { return 1; }
-    if operator == 42 || operator == 47 { return 2; }
-    return 0;
+fn operator_at(text: string, at: i64) -> string {
+    c: = lex::peek(text, at);
+    next: = lex::peek(text, at + 1);
+    if c == 124 && next == c { return "||"; }
+    if c == 38 && next == c { return "&&"; }
+    if next == 61 {
+        if c == 61 { return "=="; }
+        if c == 33 { return "!="; }
+        if c == 60 { return "<="; }
+        if c == 62 { return ">="; }
+    }
+    if c == 60 { return "<"; }
+    if c == 62 { return ">"; }
+    if c == 43 { return "+"; }
+    if c == 45 { return "-"; }
+    if c == 42 { return "*"; }
+    if c == 47 { return "/"; }
+    return "";
 }
 
-fn binary(operator: i64, input: m::Operand) -> m::Action {
-    if operator == 43 { return m::Action::Add { input: input }; }
-    if operator == 45 { return m::Action::Subtract { input: input }; }
-    if operator == 42 { return m::Action::Multiply { input: input }; }
-    return m::Action::Divide { input: input };
+fn precedence(operator: string) -> i64 {
+    if operator == "" { return 0; }
+    if operator == "||" { return 1; }
+    if operator == "&&" { return 2; }
+    if operator == "==" || operator == "!=" { return 3; }
+    if operator == "<" || operator == "<=" || operator == ">" || operator == ">=" { return 4; }
+    if operator == "+" || operator == "-" { return 5; }
+    return 6;
+}
+
+fn binary(operator: string, input: m::Operand) -> m::Action {
+    if operator == "+" { return m::Action::Add { input: input }; }
+    if operator == "-" { return m::Action::Subtract { input: input }; }
+    if operator == "*" { return m::Action::Multiply { input: input }; }
+    if operator == "/" { return m::Action::Divide { input: input }; }
+    if operator == "==" { return m::Action::Compare { relation: m::Relation::Equal {}, input: input }; }
+    if operator == "!=" { return m::Action::Compare { relation: m::Relation::NotEqual {}, input: input }; }
+    if operator == "<" { return m::Action::Compare { relation: m::Relation::Less {}, input: input }; }
+    if operator == "<=" { return m::Action::Compare { relation: m::Relation::LessEqual {}, input: input }; }
+    if operator == ">" { return m::Action::Compare { relation: m::Relation::Greater {}, input: input }; }
+    return m::Action::Compare { relation: m::Relation::GreaterEqual {}, input: input };
 }
 
 fn op(action: m::Action, start: i64, end: i64) -> m::Instruction {
@@ -41,10 +72,11 @@ pub fn parse(text: string, start: i64, borrow bindings: [m::Binding], borrow hea
     mut pos: = start;
     mut slots: = scratch;
     mut plain: = true;
+    mut boolean: = false;
     mut input: m::Operand = m::Operand::Literal { value: 0 };
-    if lex::digit(lex::peek(text, pos)) {
+    if ascii::digit(lex::peek(text, pos)) {
         mut value: = 0;
-        while lex::digit(lex::peek(text, pos)) {
+        while ascii::digit(lex::peek(text, pos)) {
             digit: = lex::peek(text, pos) - 48;
             if value > (9223372036854775807 - digit) / 10 {
                 return fail("literal-out-of-range", start);
@@ -53,12 +85,23 @@ pub fn parse(text: string, start: i64, borrow bindings: [m::Binding], borrow hea
             pos = pos + 1;
         }
         input = m::Operand::Literal { value: value };
+    } else if lex::peek(text, pos) == 33 {
+        item: = parse(text, lex::skip(text, pos + 1), borrow bindings, borrow headers, 7, scratch, depth + 1);
+        if item.error != "" { return item; }
+        if !item.boolean { return fail("expected-bool", pos); }
+        if array_len(item.code) >= 256 { return fail("instruction-limit", pos); }
+        boolean = true;
+        plain = false;
+        slots = item.slots;
+        pos = item.at;
+        code = array_append(item.code, op(m::Action::Compare { relation: m::Relation::Equal {}, input: input }, start, pos));
     } else if lex::peek(text, pos) == 40 {
         inner: = parse(text, lex::skip(text, pos + 1), borrow bindings, borrow headers, 1, scratch, depth + 1);
         if inner.error != "" { return inner; }
         pos = lex::skip(text, inner.at);
         if lex::peek(text, pos) != 41 { return fail("expected-close-paren", pos); }
         pos = pos + 1;
+        boolean = inner.boolean;
         plain = inner.plain;
         input = inner.input;
         slots = inner.slots;
@@ -68,17 +111,22 @@ pub fn parse(text: string, start: i64, borrow bindings: [m::Binding], borrow hea
         code[last] = op(code[last].action, start, pos);
     } else {
         name: = lex::word(text, pos);
-        if !lex::identifier(name) { return fail("expected-operand", pos); }
+        if name != "true" && name != "false" && !lex::identifier(name) { return fail("expected-operand", pos); }
         pos = pos + byte_len(name);
         open: = lex::skip(text, pos);
-        if lex::peek(text, open) != 40 {
+        if name == "true" || name == "false" {
+            boolean = true;
+            if name == "true" { input = m::Operand::Literal { value: 1 }; }
+        } else if lex::peek(text, open) != 40 {
             local: = m::lookup(borrow bindings, name);
             if local < 0 { return fail("unknown-binding", start); }
-            input = m::Operand::Local { slot: local };
+            boolean = bindings[local].boolean;
+            input = m::Operand::Local { slot: bindings[local].slot };
         } else {
             id: = m::function_id(borrow headers, name);
             if id < 0 { return fail("unknown-function", start); }
             plain = false;
+            boolean = headers[id].boolean;
             pos = lex::skip(text, open + 1);
             argc: = array_len(headers[id].parameters);
             for (mut i: = 0; i < argc; i = i + 1) {
@@ -90,6 +138,7 @@ pub fn parse(text: string, start: i64, borrow bindings: [m::Binding], borrow hea
                 // Keep earlier arguments live across calls in the next argument.
                 arg: = parse(text, pos, borrow bindings, borrow headers, 1, scratch + i, depth + 1);
                 if arg.error != "" { return arg; }
+                if arg.boolean != headers[id].parameters[i].boolean { return fail("argument-type", pos); }
                 if array_len(code) + array_len(arg.code) + 2 > 256 { return fail("instruction-limit", pos); }
                 for (item: m::Instruction in borrow arg.code) { code = array_append(code, item); }
                 code = array_append(code, save(scratch + i, pos, arg.at));
@@ -105,13 +154,29 @@ pub fn parse(text: string, start: i64, borrow bindings: [m::Binding], borrow hea
     if plain { code = array_repeat::<m::Instruction>(op(m::Action::Load { input: input }, start, pos), 1); }
     while true {
         at: = lex::skip(text, pos);
-        operator: = lex::peek(text, at);
+        operator: = operator_at(text, at);
         rank: = precedence(operator);
         if rank < minimum { break; }
         plain = false;
-        from: = lex::skip(text, at + 1);
+        from: = lex::skip(text, at + byte_len(operator));
         right: = parse(text, from, borrow bindings, borrow headers, rank + 1, scratch + 1, depth + 1);
         if right.error != "" { return right; }
+        if boolean != right.boolean { return fail("operand-type", at); }
+        if rank <= 2 {
+            if !boolean { return fail("expected-bool", at); }
+            if array_len(code) + array_len(right.code) + 2 > 256 { return fail("instruction-limit", from); }
+            // Keep the left result in rax when it determines the outcome.
+            mut test: = m::Test::Zero {};
+            if operator == "||" { test = m::Test::Nonzero {}; }
+            code = array_append(code, m::jump(test, m::Label::Short {}, at, at, at + 2));
+            for (item: m::Instruction in borrow right.code) { code = array_append(code, item); }
+            pos = right.at;
+            code = array_append(code, m::mark(m::Label::Short {}, at, pos));
+            if slots < right.slots { slots = right.slots; }
+            continue;
+        }
+        if rank > 3 && boolean { return fail("expected-i64", at); }
+        boolean = rank <= 4;
         mut rhs: = right.input;
         if !right.plain {
             if array_len(code) + array_len(right.code) + 4 > 256 { return fail("instruction-limit", from); }
@@ -128,5 +193,5 @@ pub fn parse(text: string, start: i64, borrow bindings: [m::Binding], borrow hea
         pos = right.at;
         code = array_append(code, op(binary(operator, rhs), start, pos));
     }
-    return Expr { code: code, at: pos, slots: slots, plain: plain, input: input, error: "" };
+    return Expr { code: code, at: pos, slots: slots, plain: plain, boolean: boolean, input: input, error: "" };
 }

@@ -1,0 +1,16 @@
+// Scan rows of lights. The row number stays local to the loop.
+row: = 10;
+for (mut row: = 0; row < 6; row = row + 1) {
+    if row == 1 { continue; }
+    row: = row + row;
+    mut lamp: = 0;
+    while lamp < row {
+        lamp = lamp + 1;
+        if lamp == 1 { continue; }
+        if lamp > 2 { break; }
+        print(lamp);
+    }
+    if row >= 6 || row < 0 { break; }
+    print(row);
+}
+print(row);

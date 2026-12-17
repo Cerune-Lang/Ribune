@@ -5,4 +5,4 @@ target = "parser-test"
 routes = ["hir", "mir", "ssa", "vm"]
 [tests.parser.expect]
 termination = "normal"
-stdout = "4\n6\n10\n12\n9\nlet\ntrue\n8\n_a2\nfalse\n31\nexpected-operand\nexpected-semicolon\nliteral-out-of-range\nunknown-binding\n0\n0\n42\n7\n6\n2\nrecursive-call\n0\n0\n0\n"
+stdout = "4\n6\n10\n12\n9\nlet\ntrue\n8\n_a2\nfalse\n31\nexpected-operand\nexpected-semicolon\nliteral-out-of-range\nunknown-binding\n0\n0\n42\n7\n6\n2\nrecursive-call\n0\n0\n0\n0\n1\n2\n74\nblock-depth\n0\noutside-loop\nexpected-bool\noperand-type\nmissing-return\n"

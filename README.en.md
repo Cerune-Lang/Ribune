@@ -56,7 +56,7 @@ snapshot: = ships;
 ships = ships - 3;
 ```
 
-A colon declares a name. The leading `let` is optional. You can write `i64`, use `infer` or omit the type name. Only a name declared with `mut` accepts reassignment. Ribuné computes the entire right side before writing the result.
+A colon declares a name. The leading `let` is optional. You can write `i64` or `bool`, use `infer` or omit the type name. Only a name declared with `mut` accepts reassignment. Ribuné computes the entire right side before writing the result.
 
 ```text
                        Initial  Arrival   Saved   Departure
@@ -68,7 +68,7 @@ rsp+56   snapshot            –        –      20          20
 
 In `program.s`, `# rb local=1 name-bytes=95..100 rsp+40` connects the declaration of `ships` in the LF example to its stack address. The first 32 bytes are reserved for calls. Each declaration takes eight bytes in source order. Follow the `# rb` comments above the moves to find the expression or statement that read or wrote a value.
 
-## Compile two functions from Ribuné itself
+## Compile functions from Ribuné itself
 
 On each call, Ribuné reserves stack space for parameters, local names and temporary results. Ribuné can now compile the [two functions it uses to lay out this space](src/layout.ceru).
 
@@ -100,6 +100,20 @@ print(saved + join(mark(1), mark(seed()), mark(3), mark(4)));
 
 Generated functions return the value in `rax`. A failed operation reports its reason and source location once and returns 1 in `edx`. If the first argument divides by zero, execution stops before any print in the second argument.
 
+## Where does a loop resume?
+
+[The beacon example](examples/beacons.ceru) prints `0 2 4 2 10`. The inner `row` lasts for one iteration. The update uses the counter declared by `for`. After the loop, the original `row` (10) is visible again.
+
+```text
+for   continue ──▶ update ──▶ test
+while continue ─────────────▶ test
+      break    ──▶ exit the innermost loop
+```
+
+The first `continue;` spans bytes `138..147` with LF line endings. Look it up in `bytes-ok.txt` below. On Linux the jump at offset 98 from `main` goes to the update at 359. On Windows it goes from 146 to 407.
+
+`&&` and `||` check both operand types at compile time and skip the right operand at run time when the left decides the result. The tests compile the [two character checks](src/ascii.ceru) that use these operators and test all 256 bytes as digits and identifier initials. The [decimal digit counter](src/width.ceru) uses `while`. It gives 1, 1, 2, 5 and 19 for 0, 9, 10, 12345 and the largest `i64`.
+
 ## Verification
 
 [CI on Windows and Linux](.github/workflows/native.yml) runs Cerune programs and Clang in this order.
@@ -108,9 +122,9 @@ Generated functions return the value in `rax`. A failed operation reports its re
 | --- | --- |
 | [Parser tests](tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` compares instruction counts, spans and errors on four routes. |
 | [Registration](tests/configure.ceru) | Lists executables, working directories, timeouts and output limits for each phase. |
-| [Instruction comparison](tests/compile.ceru) | Runs **Ribuné itself** on Native, HIR, MIR, SSA and VM. Checks complete assembly for a given target, 31 rejected cases including size limits and exclusive creation. |
+| [Instruction comparison](tests/compile.ceru) | Runs **Ribuné itself** on Native, HIR, MIR, SSA and VM. Checks complete assembly for a given target, 48 rejected cases including size limits and exclusive creation. |
 | Clang | Assembles and links the output of the native Ribuné compiler. It provides an independent reference for future Cerune tools. |
-| [Execution comparison](tests/execute.ceru) | Runs 12 executables and compares output, exit status, failure reason and position with both the Rust compiler's default executor and expected results. |
+| [Execution comparison](tests/execute.ceru) | Runs 18 executables and compares output, exit status, failure reason and position with both the Rust compiler's default executor and expected results. |
 
 Only a full pass creates `stage1/verified.txt`. CI starts in a fresh directory and fails if that file is missing.
 
@@ -118,15 +132,15 @@ Only a full pass creates `stage1/verified.txt`. CI starts in a fresh directory a
 
 | Step | What to look for |
 | --- | --- |
-| [Parser](src/parser.ceru) | Collects [function signatures](src/functions.ceru) before parsing [expressions](src/expr.ceru) in declarations, assignments, `print` and `return`. Parentheses bind first, then multiplication and division, then addition and subtraction. Keeps UTF-8 byte offsets while skipping whitespace and `//` comments. |
+| [Parser](src/parser.ceru) | Collects [function signatures](src/functions.ceru) before parsing [statements](src/statement.ceru), branches and loops. In [expressions](src/expr.ceru), arithmetic binds first, followed by ordered comparisons, equality, logical AND and logical OR. Keeps UTF-8 byte offsets while skipping whitespace and `//` comments. |
 | [Instruction selection](src/x64.ceru) | In the harbour example, `# rb 1 bytes=40..46` in `program.s` identifies `15 + 5`. The following `addq` performs the addition and `jo` checks overflow. |
-| [Output](src/runtime.ceru) | Converts signed 64-bit integers to decimal and sends the remaining bytes after a short write via Windows `_write` or Linux `write`. |
+| [Output](src/runtime.ceru) | Prints decimal integers and `true` or `false`. Sends the remaining bytes after a short write via Windows `_write` or Linux `write`. |
 
 The [overflow example](examples/overflow.ceru) prints `7`, writes `ribune-v1 integer-overflow bytes=16..39` to stderr and exits with status 1. Offsets start at zero and exclude the end byte.
 
 ## Trace machine code back to an expression
 
-The [byte comparison project](Cerune.bytes.toml) checks seven operations from the harbour example, 52 from a test with 13 variables and 32 top-level operations from the call example using the Cerune libraries from [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/c057d38b941e9774f097c12b8ac544ef24777194) and [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/05762cedfa37a1c550d732c2ab67402fcac12676). Compare the same expression in the `instruction-offsets-…` CI artifacts for the two targets.
+The [byte comparison project](Cerune.bytes.toml) checks seven operations from the harbour example, 52 from a test with 13 variables, 32 top-level operations from the call example and 48 from the beacon example (excluding ten labels) using the Cerune libraries from [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/2e2db1f4250f64ed2d13a9c16bec3109e9bf25b9) and [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/05762cedfa37a1c550d732c2ab67402fcac12676). Compare the same expression in the `instruction-offsets-…` CI artifacts for the two targets.
 
 ```text
 Target     Source span   Expression    Offset from main   Overflow target
@@ -137,17 +151,17 @@ Windows       40..46       15 + 5            54                145
 Source spans count UTF-8 bytes. On Windows, the instructions that disable output newline translation take 40 bytes before the expression in this example. The target column shows the destination of a call (including the print routine) and zero for a load or store.
 
 1. [The probe](tests/compile.ceru) appends label differences to a copy of the generated assembly. Clang resolves the offsets. Both hosts use ELF to extract the probe's `.text` bytes. The executable uses the original assembly.
-2. [The checker](tests/bytes.ceru) parses the source, asks Sashimi for the moves, argument register loads, additions and subtractions, and uses Symnexa to calculate relative branch and call displacements. Short branches must also fit in a signed byte.
-3. The checker changes one byte at a time in a private copy for each of the 91 operations. The tests include offsets `rsp+120` and `rsp+128`, where the displacement grows from one to four bytes. It writes `bytes-ok.txt` only after detecting every change.
+2. [The checker](tests/bytes.ceru) parses the source, asks Sashimi for the moves, argument register loads, additions, subtractions and comparisons, and uses Symnexa to calculate relative branch and call displacements. Short branches must also fit in a signed byte.
+3. The checker changes one byte at a time in a private copy for each of the 139 operations. The tests include offsets `rsp+120` and `rsp+128`, where the displacement grows from one to four bytes. It writes `bytes-ok.txt` only after detecting every change.
 
 Only this check needs the two libraries. [CI](.github/workflows/native.yml) checks out the manifests and Cerune sources from the commits above into `target/Sashimi` and `target/Symnexa`. [Cerune.lock](Cerune.lock) checks SHA-256 hashes including source line endings. For a local copy, keep the LF bytes stored in Git, for example with `git -c core.autocrlf=false archive`. The execution tests cover the platform-specific I/O routines.
 
 ## Scope and next steps
 
-- The compiler reads `input.ceru` (UTF-8, up to 16 KiB) and creates a new `program.s` (up to 128 KiB). Literals range from 0 to 9223372036854775807. Loads, stores, arithmetic operations, calls, returns and prints count towards the combined limit of 256 instructions across the top level and all functions. Names start with an ASCII letter or `_` and may include digits after the first character.
-- A `fn` or `pub fn` takes zero to four `i64` arguments and ends with one `return` of an `i64`. Top-level statements provide the entry point. Recursion and explicit `main` are unsupported. The expression parser allows 24 nested steps, counting entry into parentheses, arguments and right operands.
+- The compiler reads `input.ceru` (UTF-8, up to 16 KiB) and creates a new `program.s` (up to 128 KiB). Literals range from 0 to 9223372036854775807. Operations and branch labels count towards the combined limit of 256 instructions across the top level and all functions. Names start with an ASCII letter or `_` and may include digits after the first character.
+- A `fn` or `pub fn` takes zero to four parameters. Parameters and results can be `i64` or `bool`. Return at the end or in both arms of an `if`/`else`. Nesting of `if`, `else if`, `while` and `for` is limited to 24 levels. Top-level statements provide the entry point. Recursion and explicit `main` are unsupported. The expression parser allows 24 nested steps, counting entry into parentheses, arguments, negation with `!` and right operands.
 - For rejected input the compiler returns `ribune-v1 error`, a reason and a byte offset when applicable. Both a successful compilation and a reported input error return status 0. Callers use a fresh directory and check for both `ribune-v1 ok` and a new output file.
-- Next, add branches and loops so Ribuné can compile more of its own source. The plan is to implement machine code and object generation in [Sashimi](https://github.com/Cerune-Lang/Sashimi) and linking in [Symnexa](https://github.com/Cerune-Lang/Symnexa) using Cerune. The check above uses both Cerune libraries. Clang still assembles and links the executable.
+- Next, extend the five functions Ribuné can already compile to code that uses type declarations and modules. The plan is to implement machine code and object generation in [Sashimi](https://github.com/Cerune-Lang/Sashimi) and linking in [Symnexa](https://github.com/Cerune-Lang/Symnexa) using Cerune. The check above uses both Cerune libraries. Clang still assembles and links the executable.
 - Ouroboros will manage generations, provenance, launch and time limits, and route selection.
 
 ## License

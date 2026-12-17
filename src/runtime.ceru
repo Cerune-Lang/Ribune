@@ -26,10 +26,18 @@ fn printer() -> string {
     return concat(code, "  call rb_send\n  addq $88, %rsp\n  retq\n");
 }
 
+// A tail jump lets rb_send return directly to the printing statement.
+fn boolean_printer() -> string {
+    mut code: = "rb_print_bool:\n  movl $1, %r10d\n  testq %rax, %rax\n  je .Lfalse\n";
+    code = concat(code, "  leaq .Lyes(%rip), %r8\n  movl $5, %r9d\n  jmp rb_send\n");
+    code = concat(code, ".Lfalse:\n  leaq .Lno(%rip), %r8\n  movl $6, %r9d\n  jmp rb_send\n");
+    return concat(code, ".Lyes:\n  .ascii \"true\\n\"\n.Lno:\n  .ascii \"false\\n\"\n");
+}
+
 // rb_send receives (pointer, byte count, descriptor) in (r8, r9, r10d).
 // Preserve the unconsumed suffix across a short write.
 pub fn runtime(windows: bool) -> string {
-    mut code: = concat(printer(), "rb_send:\n  subq $56, %rsp\n");
+    mut code: = concat(concat(printer(), boolean_printer()), "rb_send:\n  subq $56, %rsp\n");
     code = concat(code, "  movq %r8, 32(%rsp)\n  movq %r9, 40(%rsp)\n  movl %r10d, 48(%rsp)\n.Lwrite:\n");
     if windows {
         code = concat(code, "  movl 48(%rsp), %ecx\n  movq 32(%rsp), %rdx\n  movl 40(%rsp), %r8d\n  call _write\n  cltq\n");

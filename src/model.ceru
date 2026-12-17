@@ -1,9 +1,13 @@
-pub type Binding { name: string, mutable: bool, start: i64 }
+pub type Binding { name: string, mutable: bool, start: i64, slot: i64, boolean: bool }
 
 pub enum Operand {
     Literal { value: i64 },
     Local { slot: i64 }
 }
+
+pub enum Label { Head, Step, Leave, Otherwise, Short }
+pub enum Test { Always, Zero, Nonzero }
+pub enum Relation { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual }
 
 pub enum Action {
     Load { input: Operand },
@@ -13,6 +17,10 @@ pub enum Action {
     Divide { input: Operand },
     Store { slot: i64 },
     Call { id: i64, first: i64, count: i64 },
+    Compare { relation: Relation, input: Operand },
+    Jump { test: Test, label: Label, site: i64 },
+    Mark { label: Label, site: i64 },
+    PrintBool,
     Return,
     Print
 }
@@ -20,7 +28,7 @@ pub enum Action {
 pub type Instruction { action: Action, start: i64, end: i64 }
 
 pub type Header {
-    name: string, name_at: i64, parameters: [Binding],
+    name: string, name_at: i64, parameters: [Binding], boolean: bool,
     start: i64, body: i64, end: i64
 }
 
@@ -38,7 +46,7 @@ pub fn no_code() -> [Instruction] {
 }
 
 pub fn no_bindings() -> [Binding] {
-    return array_repeat::<Binding>(Binding { name: "", mutable: false, start: 0 }, 0);
+    return array_repeat::<Binding>(Binding { name: "", mutable: false, start: 0, slot: 0, boolean: false }, 0);
 }
 
 pub fn empty_body() -> Body {
@@ -46,8 +54,8 @@ pub fn empty_body() -> Body {
 }
 
 pub fn lookup(borrow bindings: [Binding], name: string) -> i64 {
-    for (i: i64, binding: Binding in borrow bindings) {
-        if binding.name == name { return i; }
+    for (mut i: = array_len(bindings) - 1; i >= 0; i = i - 1) {
+        if bindings[i].name == name { return i; }
     }
     return -1;
 }
@@ -57,4 +65,14 @@ pub fn function_id(borrow headers: [Header], name: string) -> i64 {
         if header.name == name { return i; }
     }
     return -1;
+}
+
+// Compiler-generated labels are unique by role and the UTF-8 position of
+// the source keyword or operator. A break can refer to its enclosing loop.
+pub fn mark(label: Label, site: i64, at: i64) -> Instruction {
+    return Instruction { action: Action::Mark { label: label, site: site }, start: at, end: at };
+}
+
+pub fn jump(test: Test, label: Label, site: i64, start: i64, end: i64) -> Instruction {
+    return Instruction { action: Action::Jump { test: test, label: label, site: site }, start: start, end: end };
 }
