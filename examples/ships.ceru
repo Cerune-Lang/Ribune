@@ -1,0 +1,11 @@
+// 入港前の数を残して、船の出入りを記録する
+let initial: i64 = 15;
+let mut ships: = initial;
+arrivals: infer = 5;
+ships = ships + arrivals;
+snapshot: = ships;
+ships = ships - 3;
+print(ships);
+print(snapshot);
+print(initial);
+print(ships - snapshot);

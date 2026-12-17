@@ -30,9 +30,37 @@ fn overflow(label: string, bytes: string) -> string {
     return concat(code, concat(message, "\\n\"\n"));
 }
 
+// Reserve bytes 0..32 for outgoing calls. Each local has its own eight bytes.
+fn position(slot: i64) -> string { return decimal(32 + slot * 8); }
+
+fn load(input: p::Operand, register: string) -> string {
+    match input {
+        p::Operand::Literal { value: value } => {
+            return concat("  movabsq $", concat(decimal(value), concat(", ", concat(register, "\n"))));
+        },
+        p::Operand::Local { slot: slot } => {
+            return concat("  movq ", concat(position(slot), concat("(%rsp), ", concat(register, "\n"))));
+        },
+    }
+}
+
+fn calculate(input: p::Operand, op: string, label: string) -> string {
+    line: = concat(load(input, "%r10"), concat("  ", op));
+    return concat(line, concat(" %r10, %rax\n  jo .Loverflow", concat(label, "\n")));
+}
+
 pub fn emit(program: p::Program, windows: bool) -> string {
     if program.error != "" { return ""; }
-    mut text: = rt::entry(windows);
+    // Incoming rsp is 8 mod 16. The first local fits in the original padding.
+    frame: = decimal(40 + 16 * (array_len(program.bindings) / 2));
+    mut text: = rt::entry(windows, frame);
+    for (mut i: = 0; i < array_len(program.bindings); i = i + 1) {
+        binding: = program.bindings[i];
+        end: = binding.start + byte_len(binding.name);
+        text = concat(text, concat("# rb local=", concat(decimal(i), " name-bytes=")));
+        text = concat(text, concat(decimal(binding.start), concat("..", decimal(end))));
+        text = concat(text, concat(" rsp+", concat(position(i), "\n")));
+    }
     mut errors: = "";
     for (mut i: = 0; i < array_len(program.code); i = i + 1) {
         op: = program.code[i];
@@ -40,22 +68,23 @@ pub fn emit(program: p::Program, windows: bool) -> string {
         bytes: = span(op);
         text = concat(text, concat("# rb ", concat(label, concat(" bytes=", concat(bytes, "\n")))));
         text = concat(text, concat(".Lrb", concat(label, ":\n")));
-        mut arithmetic: = "";
         match op.action {
-            p::Action::Load {} => {
-                text = concat(text, concat("  movabsq $", concat(decimal(op.value), ", %rax\n")));
+            p::Action::Load { input: input } => { text = concat(text, load(input, "%rax")); },
+            p::Action::Add { input: input } => {
+                text = concat(text, calculate(input, "addq", label));
+                errors = concat(errors, overflow(label, bytes));
             },
-            p::Action::Add {} => { arithmetic = "addq"; },
-            p::Action::Subtract {} => { arithmetic = "subq"; },
+            p::Action::Subtract { input: input } => {
+                text = concat(text, calculate(input, "subq", label));
+                errors = concat(errors, overflow(label, bytes));
+            },
+            p::Action::Store { slot: slot } => {
+                text = concat(text, concat("  movq %rax, ", concat(position(slot), "(%rsp)\n")));
+            },
             p::Action::Print {} => {
                 text = concat(text, "  call rb_print\n  testl %eax, %eax\n  jne .Lfail\n");
             },
         }
-        if arithmetic != "" {
-            text = concat(text, concat("  movabsq $", concat(decimal(op.value), ", %r10\n  ")));
-            text = concat(text, concat(arithmetic, concat(" %r10, %rax\n  jo .Loverflow", concat(label, "\n"))));
-            errors = concat(errors, overflow(label, bytes));
-        }
     }
-    return concat(concat(text, rt::finish()), concat(errors, rt::runtime(windows)));
+    return concat(concat(text, rt::finish(frame)), concat(errors, rt::runtime(windows)));
 }

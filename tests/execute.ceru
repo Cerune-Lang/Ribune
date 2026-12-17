@@ -15,7 +15,9 @@ fn check(name: string, output: string, stop: string) -> bool {
             return false;
         }
     } else {
-        expected: = concat("cerune: runtime-v1 code=integer-overflow node=3 bytes=", concat(stop, "\n"));
+        mut node: = "3";
+        if name == "assign" { node = "5"; }
+        expected: = concat("cerune: runtime-v1 code=integer-overflow node=", concat(node, concat(" bytes=", concat(stop, "\n"))));
         actual: = concat("ribune-v1 integer-overflow bytes=", concat(stop, "\n"));
         if reference.exit != 1 || generated.exit != 1 || reference.err != expected || generated.err != actual {
             print(concat("wrong stop ", name));
@@ -28,13 +30,15 @@ fn check(name: string, output: string, stop: string) -> bool {
 
 fn main() -> void {
     summary: = fs::read_text("compiled.txt", 128);
-    if summary != "5 routes, 5 programs, 6 rejections\n" { return; }
+    if summary != test::summary() { return; }
     if !check("harbour", "17\n-3\n", "") { return; }
     if !check("limits", "0\n9223372036854775807\n-9223372036854775808\n", "") { return; }
     if !check("overflow", "7\n", "16..39") { return; }
     if !check("underflow", "12\n", "26..49") { return; }
+    if !check("locals", "17\n20\n15\n-3\n19\n19\n", "") { return; }
+    if !check("assign", "9223372036854775807\n", "55..60") { return; }
     mut lines: = "";
     for (mut i: = 0; i < 128; i = i + 1) { lines = concat(lines, "1\n"); }
     if !check("full", lines, "") { return; }
-    fs::write_new("verified.txt", concat(summary, "harbour 17 -3\nlimits 0 MAX MIN\nfull 128 lines\noverflow 7 bytes=16..39\nunderflow 12 bytes=26..49\n"), 256);
+    fs::write_new("verified.txt", concat(summary, "harbour 17 -3\nlimits 0 MAX MIN\nfull 128 lines\noverflow 7 bytes=16..39\nunderflow 12 bytes=26..49\nlocals 17 20 15 -3 19 19\nassign MAX bytes=55..60\n"), 256);
 }

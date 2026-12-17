@@ -1,109 +1,151 @@
-// The accepted language is a sequence of print statements.
-// Offsets count UTF-8 bytes in the original source, including comments and CRLF.
+import "lex.ceru" as lex;
+
+pub type Binding { name: string, mutable: bool, start: i64 }
+
+pub enum Operand {
+    Literal { value: i64 },
+    Local { slot: i64 }
+}
+
 pub enum Action {
-    Load,
-    Add,
-    Subtract,
+    Load { input: Operand },
+    Add { input: Operand },
+    Subtract { input: Operand },
+    Store { slot: i64 },
     Print
 }
 
-pub type Instruction {
-    action: Action,
-    value: i64,
-    start: i64,
-    end: i64
-}
+pub type Instruction { action: Action, start: i64, end: i64 }
 
 pub type Program {
     code: [Instruction],
+    bindings: [Binding],
     error: string,
     at: i64
 }
 
-fn item(action: Action, value: i64, start: i64, end: i64) -> Instruction {
-    return Instruction { action: action, value: value, start: start, end: end };
+fn no_code() -> [Instruction] {
+    return array_repeat::<Instruction>(Instruction { action: Action::Print {}, start: 0, end: 0 }, 0);
 }
 
-fn empty() -> [Instruction] {
-    return array_repeat::<Instruction>(item(Action::Load {}, 0, 0, 0), 0);
+fn no_bindings() -> [Binding] {
+    return array_repeat::<Binding>(Binding { name: "", mutable: false, start: 0 }, 0);
 }
 
 fn fail(reason: string, offset: i64) -> Program {
-    return Program { code: empty(), error: reason, at: offset };
+    return Program { code: no_code(), bindings: no_bindings(), error: reason, at: offset };
 }
 
-fn peek(text: string, at: i64) -> i64 {
-    if at >= byte_len(text) { return -1; }
-    return i64(text[at]);
-}
-
-fn skip(text: string, from: i64) -> i64 {
-    mut pos: = from;
-    while pos < byte_len(text) {
-        c: = peek(text, pos);
-        if c == 32 || c == 9 || c == 10 || c == 12 || c == 13 {
-            pos = pos + 1;
-        } else {
-            if c != 47 || peek(text, pos + 1) != 47 { break; }
-            while pos < byte_len(text) && peek(text, pos) != 10 { pos = pos + 1; }
-        }
+fn lookup(borrow bindings: [Binding], name: string) -> i64 {
+    for (i: i64, binding: Binding in borrow bindings) {
+        if binding.name == name { return i; }
     }
-    return pos;
+    return -1;
 }
 
-fn keyword(text: string, at: i64) -> bool {
-    word: = "print";
-    if at + byte_len(word) > byte_len(text) { return false; }
-    for (mut k: = 0; k < byte_len(word); k = k + 1) {
-        if text[at + k] != word[k] { return false; }
-    }
-    return true;
+fn step(operator: i64, input: Operand) -> Action {
+    if operator == 43 { return Action::Add { input: input }; }
+    if operator == 45 { return Action::Subtract { input: input }; }
+    return Action::Load { input: input };
 }
 
 pub fn parse(text: string) -> Program {
-    mut code: = empty();
+    mut code: = no_code();
+    mut bindings: = no_bindings();
     array_reserve(code, 256);
-    mut pos: = skip(text, 0);
+    // Each declaration needs at least a load and a store.
+    array_reserve(bindings, 128);
+    mut pos: = lex::skip(text, 0);
     while pos < byte_len(text) {
         statement: = pos;
-        if !keyword(text, pos) { return fail("expected-print", pos); }
-        pos = skip(text, pos + 5);
-        if peek(text, pos) != 40 { return fail("expected-open-paren", pos); }
-        pos = skip(text, pos + 1);
-        start: = pos;
-        mut action: Action = Action::Load {};
-        while true {
-            literal: = pos;
-            mut value: i64 = 0;
-            while pos < byte_len(text) {
-                digit: = peek(text, pos) - 48;
-                if digit < 0 || digit > 9 { break; }
-                if value > (9223372036854775807 - digit) / 10 {
-                    return fail("literal-out-of-range", literal);
+        mut name_at: = pos;
+        mut name: = lex::word(text, pos);
+        pos = lex::skip(text, pos + byte_len(name));
+        printing: = name == "print";
+        mut declare: = false;
+        mut writable: = false;
+        mut slot: = -1;
+        if printing {
+            if lex::peek(text, pos) != 40 { return fail("expected-open-paren", pos); }
+        } else {
+            if name == "let" && lex::initial(lex::peek(text, pos)) {
+                name_at = pos;
+                name = lex::word(text, pos);
+                pos = lex::skip(text, pos + byte_len(name));
+            }
+            if name == "mut" {
+                writable = true;
+                name_at = pos;
+                name = lex::word(text, pos);
+                pos = lex::skip(text, pos + byte_len(name));
+            }
+            if !lex::identifier(name) { return fail("expected-name", name_at); }
+            slot = lookup(borrow bindings, name);
+            declare = lex::peek(text, pos) == 58;
+            if declare {
+                if slot >= 0 { return fail("duplicate-binding", statement); }
+                slot = array_len(bindings);
+                pos = lex::skip(text, pos + 1);
+                if lex::peek(text, pos) != 61 {
+                    kind: = lex::word(text, pos);
+                    if kind != "i64" && kind != "infer" { return fail("expected-i64-or-infer", pos); }
+                    pos = lex::skip(text, pos + byte_len(kind));
                 }
-                value = value * 10 + digit;
-                pos = pos + 1;
+            } else {
+                if name_at != statement { return fail("expected-colon", pos); }
+                if slot < 0 { return fail("unknown-binding", statement); }
+                if !bindings[slot].mutable { return fail("immutable-binding", statement); }
             }
-            if pos == literal { return fail("expected-integer", pos); }
-            if !array_try_push(code, item(action, value, start, pos)) {
-                return fail("instruction-limit", literal);
+            if lex::peek(text, pos) != 61 { return fail("expected-equals", pos); }
+        }
+        pos = lex::skip(text, pos + 1);
+        start: = pos;
+        mut operator: = 0;
+        while true {
+            operand_at: = pos;
+            mut input: Operand = Operand::Literal { value: 0 };
+            if lex::digit(lex::peek(text, pos)) {
+                mut value: = 0;
+                while lex::digit(lex::peek(text, pos)) {
+                    digit: = lex::peek(text, pos) - 48;
+                    if value > (9223372036854775807 - digit) / 10 {
+                        return fail("literal-out-of-range", operand_at);
+                    }
+                    value = value * 10 + digit;
+                    pos = pos + 1;
+                }
+                input = Operand::Literal { value: value };
+            } else {
+                source: = lex::word(text, pos);
+                if !lex::identifier(source) { return fail("expected-operand", pos); }
+                id: = lookup(borrow bindings, source);
+                if id < 0 { return fail("unknown-binding", pos); }
+                input = Operand::Local { slot: id };
+                pos = pos + byte_len(source);
             }
-            pos = skip(text, pos);
-            token: = peek(text, pos);
-            if token == 41 { break; }
-            if token == 43 { action = Action::Add {}; }
-            else if token == 45 { action = Action::Subtract {}; }
-            else { return fail("expected-operator-or-close-paren", pos); }
-            pos = skip(text, pos + 1);
+            operation: = Instruction { action: step(operator, input), start: start, end: pos };
+            if !array_try_push(code, operation) { return fail("instruction-limit", operand_at); }
+            pos = lex::skip(text, pos);
+            operator = lex::peek(text, pos);
+            if operator != 43 && operator != 45 { break; }
+            pos = lex::skip(text, pos + 1);
         }
-        pos = skip(text, pos + 1);
-        if peek(text, pos) != 59 { return fail("expected-semicolon", pos); }
-        output: = item(Action::Print {}, 0, statement, pos + 1);
-        if !array_try_push(code, output) {
-            return fail("instruction-limit", pos);
+        if printing {
+            if lex::peek(text, pos) != 41 { return fail("expected-operator-or-close-paren", pos); }
+            pos = lex::skip(text, pos + 1);
         }
-        pos = skip(text, pos + 1);
+        if lex::peek(text, pos) != 59 { return fail("expected-semicolon", pos); }
+        // Resolve all reads before publishing the name or overwriting its old value.
+        if declare {
+            binding: = Binding { name: name, mutable: writable, start: name_at };
+            if !array_try_push(bindings, binding) { return fail("instruction-limit", pos); }
+        }
+        mut last: Action = Action::Print {};
+        if !printing { last = Action::Store { slot: slot }; }
+        output: = Instruction { action: last, start: statement, end: pos + 1 };
+        if !array_try_push(code, output) { return fail("instruction-limit", pos); }
+        pos = lex::skip(text, pos + 1);
     }
-    if array_len(code) == 0 { return fail("expected-print", pos); }
-    return Program { code: code, error: "", at: pos };
+    if array_len(code) == 0 { return fail("expected-statement", pos); }
+    return Program { code: code, bindings: bindings, error: "", at: pos };
 }

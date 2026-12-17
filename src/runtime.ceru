@@ -1,7 +1,7 @@
 // Both ABIs enter a function with rsp % 16 == 8. Every call has 32 bytes
 // of outgoing space, including the Windows home area.
-pub fn entry(windows: bool) -> string {
-    mut code: = ".text\n.globl main\nmain:\n  subq $40, %rsp\n";
+pub fn entry(windows: bool, frame: string) -> string {
+    mut code: = concat(".text\n.globl main\nmain:\n  subq $", concat(frame, ", %rsp\n"));
     if windows {
         // Keep LF on both redirected streams. The descriptor mode is process-local.
         code = concat(code, "  movl $1, %ecx\n  movl $32768, %edx\n  call _setmode\n  cmpl $-1, %eax\n  je .Lfail\n");
@@ -10,8 +10,8 @@ pub fn entry(windows: bool) -> string {
     return code;
 }
 
-pub fn finish() -> string {
-    return "  xorl %eax, %eax\n.Lreturn:\n  addq $40, %rsp\n  retq\n.Lfail:\n  movl $1, %eax\n  jmp .Lreturn\n";
+pub fn finish(frame: string) -> string {
+    return concat("  xorl %eax, %eax\n.Lreturn:\n  addq $", concat(frame, ", %rsp\n  retq\n.Lfail:\n  movl $1, %eax\n  jmp .Lreturn\n"));
 }
 
 // rb_print receives an i64 in rax. Negating INT64_MIN leaves its unsigned

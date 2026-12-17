@@ -47,7 +47,7 @@ fn main() -> void {
     builder: = target("stage1", concat(bin, suffix), root);
     fs::write_new("compile.json", concat(prefix, concat(",", concat(builder, "]}"))), 32768);
     mut execute: = prefix;
-    names: = ["harbour", "limits", "full", "overflow", "underflow"];
+    names: = ["harbour", "limits", "full", "overflow", "underflow", "locals", "assign"];
     for (mut i: = 0; i < array_len(names); i = i + 1) {
         file: = concat(folder, concat("/", concat(names[i], suffix)));
         execute = concat(execute, concat(",", target(names[i], file, root)));
