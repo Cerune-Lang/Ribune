@@ -1,7 +1,7 @@
 import "common.ceru" as test;
 import "std:fs" as fs;
 
-fn check(name: string, output: string, stop: string) -> bool {
+fn check(name: string, output: string, reason: string, node: string, stop: string) -> bool {
     source: = concat(test::arg(0), concat("/", concat(name, ".ceru")));
     reference: = test::run("reference", array_copy(["run", source, "--diagnostic-format", "runtime-v1"]));
     generated: = test::run(name, array_repeat::<string>("", 0));
@@ -9,16 +9,15 @@ fn check(name: string, output: string, stop: string) -> bool {
         print(concat("output mismatch ", name));
         return false;
     }
-    if stop == "" {
+    if reason == "" {
         if reference.exit != 0 || generated.exit != 0 || reference.err != "" || generated.err != "" {
             print(concat("unexpected stop ", name));
             return false;
         }
     } else {
-        mut node: = "3";
-        if name == "assign" { node = "5"; }
-        expected: = concat("cerune: runtime-v1 code=integer-overflow node=", concat(node, concat(" bytes=", concat(stop, "\n"))));
-        actual: = concat("ribune-v1 integer-overflow bytes=", concat(stop, "\n"));
+        bytes: = concat(" bytes=", concat(stop, "\n"));
+        expected: = concat("cerune: runtime-v1 code=", concat(reason, concat(" node=", concat(node, bytes))));
+        actual: = concat("ribune-v1 ", concat(reason, bytes));
         if reference.exit != 1 || generated.exit != 1 || reference.err != expected || generated.err != actual {
             print(concat("wrong stop ", name));
             return false;
@@ -31,14 +30,19 @@ fn check(name: string, output: string, stop: string) -> bool {
 fn main() -> void {
     summary: = fs::read_text("compiled.txt", 128);
     if summary != test::summary() { return; }
-    if !check("harbour", "17\n-3\n", "") { return; }
-    if !check("limits", "0\n9223372036854775807\n-9223372036854775808\n", "") { return; }
-    if !check("overflow", "7\n", "16..39") { return; }
-    if !check("underflow", "12\n", "26..49") { return; }
-    if !check("locals", "17\n20\n15\n-3\n19\n19\n", "") { return; }
-    if !check("assign", "9223372036854775807\n", "55..60") { return; }
+    if !check("harbour", "17\n-3\n", "", "", "") { return; }
+    if !check("limits", "0\n9223372036854775807\n-9223372036854775808\n", "", "", "") { return; }
+    if !check("overflow", "7\n", "integer-overflow", "3", "16..39") { return; }
+    if !check("underflow", "12\n", "integer-overflow", "3", "26..49") { return; }
+    if !check("locals", "17\n20\n15\n-3\n19\n19\n", "", "", "") { return; }
+    if !check("assign", "9223372036854775807\n", "integer-overflow", "5", "55..60") { return; }
+    if !check("layout", "32\n128\n40\n40\n56\n136\n", "", "", "") { return; }
+    if !check("calls", "1\n2\n3\n4\n1334\n100\n-4\n", "", "", "") { return; }
+    if !check("divzero", "7\n", "division-by-zero", "11", "181..186") { return; }
+    if !check("divmin", "8\n", "division-overflow", "1", "41..46") { return; }
+    if !check("mulmax", "9223372036854775807\n", "integer-overflow", "3", "43..50") { return; }
     mut lines: = "";
     for (mut i: = 0; i < 128; i = i + 1) { lines = concat(lines, "1\n"); }
-    if !check("full", lines, "") { return; }
-    fs::write_new("verified.txt", concat(summary, "harbour 17 -3\nlimits 0 MAX MIN\nfull 128 lines\noverflow 7 bytes=16..39\nunderflow 12 bytes=26..49\nlocals 17 20 15 -3 19 19\nassign MAX bytes=55..60\n"), 256);
+    if !check("full", lines, "", "", "") { return; }
+    fs::write_new("verified.txt", concat(summary, "harbour 17 -3\nlimits 0 MAX MIN\nfull 128 lines\noverflow 7 bytes=16..39\nunderflow 12 bytes=26..49\nlocals 17 20 15 -3 19 19\nassign MAX bytes=55..60\nlayout 32 128 40 40 56 136\ncalls 1 2 3 4 1334 100 -4\ndivzero 7 bytes=181..186\ndivmin 8 bytes=41..46\nmulmax MAX bytes=43..50\n"), 512);
 }

@@ -1,0 +1,132 @@
+import "lex.ceru" as lex;
+import "model.ceru" as m;
+
+// at is the end of the last token. slots includes simultaneous temporaries.
+// For a plain operand the caller can use input directly in a binary operation.
+pub type Expr {
+    code: [m::Instruction], at: i64, slots: i64,
+    plain: bool, input: m::Operand, error: string
+}
+
+fn fail(reason: string, at: i64) -> Expr {
+    return Expr { code: m::no_code(), at: at, slots: 0,
+        plain: false, input: m::Operand::Literal { value: 0 }, error: reason };
+}
+
+fn precedence(operator: i64) -> i64 {
+    if operator == 43 || operator == 45 { return 1; }
+    if operator == 42 || operator == 47 { return 2; }
+    return 0;
+}
+
+fn binary(operator: i64, input: m::Operand) -> m::Action {
+    if operator == 43 { return m::Action::Add { input: input }; }
+    if operator == 45 { return m::Action::Subtract { input: input }; }
+    if operator == 42 { return m::Action::Multiply { input: input }; }
+    return m::Action::Divide { input: input };
+}
+
+fn op(action: m::Action, start: i64, end: i64) -> m::Instruction {
+    return m::Instruction { action: action, start: start, end: end };
+}
+
+fn save(slot: i64, start: i64, end: i64) -> m::Instruction {
+    return op(m::Action::Store { slot: slot }, start, end);
+}
+
+pub fn parse(text: string, start: i64, borrow bindings: [m::Binding], borrow headers: [m::Header],
+        minimum: i64, scratch: i64, depth: i64) -> Expr {
+    if depth > 24 { return fail("expression-depth", start); }
+    mut code: = m::no_code();
+    mut pos: = start;
+    mut slots: = scratch;
+    mut plain: = true;
+    mut input: m::Operand = m::Operand::Literal { value: 0 };
+    if lex::digit(lex::peek(text, pos)) {
+        mut value: = 0;
+        while lex::digit(lex::peek(text, pos)) {
+            digit: = lex::peek(text, pos) - 48;
+            if value > (9223372036854775807 - digit) / 10 {
+                return fail("literal-out-of-range", start);
+            }
+            value = value * 10 + digit;
+            pos = pos + 1;
+        }
+        input = m::Operand::Literal { value: value };
+    } else if lex::peek(text, pos) == 40 {
+        inner: = parse(text, lex::skip(text, pos + 1), borrow bindings, borrow headers, 1, scratch, depth + 1);
+        if inner.error != "" { return inner; }
+        pos = lex::skip(text, inner.at);
+        if lex::peek(text, pos) != 41 { return fail("expected-close-paren", pos); }
+        pos = pos + 1;
+        plain = inner.plain;
+        input = inner.input;
+        slots = inner.slots;
+        code = inner.code;
+        // Cerune extends the root expression span to include its parentheses.
+        last: = array_len(code) - 1;
+        code[last] = op(code[last].action, start, pos);
+    } else {
+        name: = lex::word(text, pos);
+        if !lex::identifier(name) { return fail("expected-operand", pos); }
+        pos = pos + byte_len(name);
+        open: = lex::skip(text, pos);
+        if lex::peek(text, open) != 40 {
+            local: = m::lookup(borrow bindings, name);
+            if local < 0 { return fail("unknown-binding", start); }
+            input = m::Operand::Local { slot: local };
+        } else {
+            id: = m::function_id(borrow headers, name);
+            if id < 0 { return fail("unknown-function", start); }
+            plain = false;
+            pos = lex::skip(text, open + 1);
+            argc: = array_len(headers[id].parameters);
+            for (mut i: = 0; i < argc; i = i + 1) {
+                if i > 0 {
+                    if lex::peek(text, pos) != 44 { return fail("argument-count", pos); }
+                    pos = lex::skip(text, pos + 1);
+                }
+                if lex::peek(text, pos) == 41 { return fail("argument-count", pos); }
+                // Keep earlier arguments live across calls in the next argument.
+                arg: = parse(text, pos, borrow bindings, borrow headers, 1, scratch + i, depth + 1);
+                if arg.error != "" { return arg; }
+                if array_len(code) + array_len(arg.code) + 2 > 256 { return fail("instruction-limit", pos); }
+                for (item: m::Instruction in borrow arg.code) { code = array_append(code, item); }
+                code = array_append(code, save(scratch + i, pos, arg.at));
+                if slots < arg.slots { slots = arg.slots; }
+                if slots <= scratch + i { slots = scratch + i + 1; }
+                pos = lex::skip(text, arg.at);
+            }
+            if lex::peek(text, pos) != 41 { return fail("argument-count", pos); }
+            pos = pos + 1;
+            code = array_append(code, op(m::Action::Call { id: id, first: scratch, count: argc }, start, pos));
+        }
+    }
+    if plain { code = array_repeat::<m::Instruction>(op(m::Action::Load { input: input }, start, pos), 1); }
+    while true {
+        at: = lex::skip(text, pos);
+        operator: = lex::peek(text, at);
+        rank: = precedence(operator);
+        if rank < minimum { break; }
+        plain = false;
+        from: = lex::skip(text, at + 1);
+        right: = parse(text, from, borrow bindings, borrow headers, rank + 1, scratch + 1, depth + 1);
+        if right.error != "" { return right; }
+        mut rhs: = right.input;
+        if !right.plain {
+            if array_len(code) + array_len(right.code) + 4 > 256 { return fail("instruction-limit", from); }
+            code = array_append(code, save(scratch, start, pos));
+            for (item: m::Instruction in borrow right.code) { code = array_append(code, item); }
+            code = array_append(code, save(scratch + 1, from, right.at));
+            lhs: = m::Operand::Local { slot: scratch };
+            code = array_append(code, op(m::Action::Load { input: lhs }, start, pos));
+            rhs = m::Operand::Local { slot: scratch + 1 };
+            if slots < scratch + 2 { slots = scratch + 2; }
+            if slots < right.slots { slots = right.slots; }
+        }
+        if array_len(code) >= 256 { return fail("instruction-limit", from); }
+        pos = right.at;
+        code = array_append(code, op(binary(operator, rhs), start, pos));
+    }
+    return Expr { code: code, at: pos, slots: slots, plain: plain, input: input, error: "" };
+}

@@ -1,0 +1,9 @@
+// Reserve 32 bytes for outgoing calls, then eight per local or temporary.
+pub fn slot_offset(slot: i64) -> i64 {
+    return 32 + slot * 8;
+}
+
+// On entry rsp is 8 mod 16. The first slot fits in the padding.
+pub fn frame_size(slots: i64) -> i64 {
+    return 40 + slots / 2 * 16;
+}

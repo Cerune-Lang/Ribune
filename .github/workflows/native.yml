@@ -75,7 +75,7 @@ jobs:
           cerune run tests/configure.ceru --file-root stage1 -- ${{ matrix.triple }}
           "${{ github.workspace }}" "${{ steps.kit.outputs.cerune }}" "${{ github.workspace }}/stage1"
           "${{ steps.kit.outputs.kit }}/process-runtime/bin/cerune-process-supervisor"
-      - name: Check five routes and thirteen rejected inputs
+      - name: Check five routes and rejected inputs
         run: >-
           cerune run-vm tests/compile.ceru --file-root stage1 --process-config stage1/compile.json
           -- ${{ matrix.triple }} "${{ github.workspace }}/stage1"
@@ -84,8 +84,10 @@ jobs:
       - run: ${{ matrix.objcopy }} -O binary --only-section=.text stage1/probe.o stage1/probe.bin
       - run: clang --target=x86_64-unknown-linux-gnu -c stage1/locals-probe.s -o stage1/locals-probe.o
       - run: ${{ matrix.objcopy }} -O binary --only-section=.text stage1/locals-probe.o stage1/locals-probe.bin
+      - run: clang --target=x86_64-unknown-linux-gnu -c stage1/calls-probe.s -o stage1/calls-probe.o
+      - run: ${{ matrix.objcopy }} -O binary --only-section=.text stage1/calls-probe.o stage1/calls-probe.bin
       - name: Compare Clang bytes with the Cerune libraries
-        run: cerune project run bytes --manifest Cerune.bytes.toml --allow-read . --file-root stage1
+        run: cerune project run bytes --manifest Cerune.bytes.toml --allow-read . --file-root stage1 -- ${{ matrix.triple }}
       - uses: actions/upload-artifact@v7
         with:
           name: instruction-offsets-${{ matrix.triple }}
@@ -98,6 +100,11 @@ jobs:
       - run: clang --target=${{ matrix.triple }} stage1/underflow-native.s -o stage1/underflow${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/locals-native.s -o stage1/locals${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/assign-native.s -o stage1/assign${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/layout-native.s -o stage1/layout${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/calls-native.s -o stage1/calls${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/divzero-native.s -o stage1/divzero${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/divmin-native.s -o stage1/divmin${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/mulmax-native.s -o stage1/mulmax${{ matrix.suffix }}
       - name: Compare output and failures with Cerune
         run: >-
           cerune run-vm tests/execute.ceru --file-root stage1 --process-config stage1/execute.json

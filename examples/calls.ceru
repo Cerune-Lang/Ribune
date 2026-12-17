@@ -1,0 +1,16 @@
+// Each argument runs once, in order, even when it calls another function.
+saved: = 100;
+print(saved + join(mark(1), mark(seed()), mark(3), mark(4)));
+print(saved);
+print(quarter(0 - 17));
+fn mark(x: i64) -> i64 {
+    print(x);
+    return x;
+}
+fn join(a: i64, b: i64, c: i64, d: i64) -> i64 {
+    mut n: = a * 10 + b;
+    n = (n * 10 + c) * 10 + d;
+    return n;
+}
+fn seed() -> i64 { return 2; }
+fn quarter(n: i64) -> i64 { return n / 4; }

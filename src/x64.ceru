@@ -1,4 +1,5 @@
-import "parser.ceru" as p;
+import "model.ceru" as p;
+import "layout.ceru" as layout;
 import "runtime.ceru" as rt;
 import "std:string" as str;
 
@@ -20,18 +21,17 @@ fn span(op: p::Instruction) -> string {
     return concat(decimal(op.start), concat("..", decimal(op.end)));
 }
 
-fn overflow(label: string, bytes: string) -> string {
-    message: = concat("ribune-v1 integer-overflow bytes=", bytes);
-    mut code: = concat(".Loverflow", concat(label, ":\n  leaq .Lmsg"));
+fn failure(label: string, bytes: string, reason: string, fail: string) -> string {
+    message: = concat("ribune-v1 ", concat(reason, concat(" bytes=", bytes)));
+    mut code: = concat(".L", concat(label, ":\n  leaq .Lmsg"));
     code = concat(code, concat(label, "(%rip), %r8\n  movl $"));
     code = concat(code, concat(decimal(byte_len(message) + 1), ", %r9d\n  movl $2, %r10d\n"));
-    code = concat(code, "  call rb_send\n  jmp .Lfail\n.Lmsg");
+    code = concat(code, concat("  call rb_send\n  jmp ", concat(fail, "\n.Lmsg")));
     code = concat(code, concat(label, ":\n  .ascii \""));
     return concat(code, concat(message, "\\n\"\n"));
 }
 
-// Reserve bytes 0..32 for outgoing calls. Each local has its own eight bytes.
-fn position(slot: i64) -> string { return decimal(32 + slot * 8); }
+fn position(slot: i64) -> string { return decimal(layout::slot_offset(slot)); }
 
 fn load(input: p::Operand, register: string) -> string {
     match input {
@@ -49,22 +49,56 @@ fn calculate(input: p::Operand, op: string, label: string) -> string {
     return concat(line, concat(" %r10, %rax\n  jo .Loverflow", concat(label, "\n")));
 }
 
-pub fn emit(program: p::Program, windows: bool) -> string {
-    if program.error != "" { return ""; }
-    // Incoming rsp is 8 mod 16. The first local fits in the original padding.
-    frame: = decimal(40 + 16 * (array_len(program.bindings) / 2));
-    mut text: = rt::entry(windows, frame);
-    for (mut i: = 0; i < array_len(program.bindings); i = i + 1) {
-        binding: = program.bindings[i];
+// Check both idiv traps before the processor can raise an exception.
+fn divide(input: p::Operand, label: string) -> string {
+    mut text: = load(input, "%r10");
+    text = concat(text, concat("  testq %r10, %r10\n  je .Lzero", label));
+    text = concat(text, concat("\n  cmpq $-1, %r10\n  jne .Ldivide", label));
+    text = concat(text, "\n  movabsq $-9223372036854775808, %r11\n  cmpq %r11, %rax\n");
+    text = concat(text, concat("  je .Loverflow", label));
+    return concat(text, concat("\n.Ldivide", concat(label, ":\n  cqto\n  idivq %r10\n")));
+}
+
+fn argument(windows: bool, index: i64) -> string {
+    if windows {
+        registers: = ["%rcx", "%rdx", "%r8", "%r9"];
+        return registers[index];
+    }
+    registers: = ["%rdi", "%rsi", "%rdx", "%rcx"];
+    return registers[index];
+}
+
+fn restore(frame: string) -> string {
+    return concat("  addq $", concat(frame, ", %rsp\n  retq\n"));
+}
+
+// Private functions return the i64 in rax and an already-reported failure in edx.
+// Save the arguments before the body makes its first call.
+fn emit_body(body: p::Body, windows: bool, id: i64, arity: i64, base: i64) -> string {
+    frame: = decimal(layout::frame_size(body.slots));
+    mut text: = "";
+    mut fail: = ".Lfail";
+    if id < 0 {
+        text = rt::entry(windows, frame);
+    } else {
+        fail = concat(fail, decimal(id));
+        text = concat(".Lfn", concat(decimal(id), concat(":\n  subq $", concat(frame, ", %rsp\n"))));
+        for (mut j: = 0; j < arity; j = j + 1) {
+            text = concat(text, concat("  movq ", concat(argument(windows, j), ", ")));
+            text = concat(text, concat(position(j), "(%rsp)\n"));
+        }
+    }
+    for (mut i: = 0; i < array_len(body.bindings); i = i + 1) {
+        binding: = body.bindings[i];
         end: = binding.start + byte_len(binding.name);
         text = concat(text, concat("# rb local=", concat(decimal(i), " name-bytes=")));
         text = concat(text, concat(decimal(binding.start), concat("..", decimal(end))));
         text = concat(text, concat(" rsp+", concat(position(i), "\n")));
     }
     mut errors: = "";
-    for (mut i: = 0; i < array_len(program.code); i = i + 1) {
-        op: = program.code[i];
-        label: = decimal(i);
+    for (mut i: = 0; i < array_len(body.code); i = i + 1) {
+        op: = body.code[i];
+        label: = decimal(base + i);
         bytes: = span(op);
         text = concat(text, concat("# rb ", concat(label, concat(" bytes=", concat(bytes, "\n")))));
         text = concat(text, concat(".Lrb", concat(label, ":\n")));
@@ -72,19 +106,57 @@ pub fn emit(program: p::Program, windows: bool) -> string {
             p::Action::Load { input: input } => { text = concat(text, load(input, "%rax")); },
             p::Action::Add { input: input } => {
                 text = concat(text, calculate(input, "addq", label));
-                errors = concat(errors, overflow(label, bytes));
+                errors = concat(errors, failure(concat("overflow", label), bytes, "integer-overflow", fail));
             },
             p::Action::Subtract { input: input } => {
                 text = concat(text, calculate(input, "subq", label));
-                errors = concat(errors, overflow(label, bytes));
+                errors = concat(errors, failure(concat("overflow", label), bytes, "integer-overflow", fail));
+            },
+            p::Action::Multiply { input: input } => {
+                text = concat(text, calculate(input, "imulq", label));
+                errors = concat(errors, failure(concat("overflow", label), bytes, "integer-overflow", fail));
+            },
+            p::Action::Divide { input: input } => {
+                text = concat(text, divide(input, label));
+                errors = concat(errors, failure(concat("zero", label), bytes, "division-by-zero", fail));
+                errors = concat(errors, failure(concat("overflow", label), bytes, "division-overflow", fail));
+            },
+            p::Action::Call { id: target, first: first, count: argc } => {
+                for (mut j: = 0; j < argc; j = j + 1) {
+                    text = concat(text, load(p::Operand::Local { slot: first + j }, argument(windows, j)));
+                }
+                text = concat(text, concat("  call .Lfn", concat(decimal(target), "\n")));
+                text = concat(text, concat("  testl %edx, %edx\n  jne ", concat(fail, "\n")));
+            },
+            p::Action::Return {} => {
+                text = concat(text, concat("  xorl %edx, %edx\n", restore(frame)));
             },
             p::Action::Store { slot: slot } => {
                 text = concat(text, concat("  movq %rax, ", concat(position(slot), "(%rsp)\n")));
             },
             p::Action::Print {} => {
-                text = concat(text, "  call rb_print\n  testl %eax, %eax\n  jne .Lfail\n");
+                text = concat(text, concat("  call rb_print\n  testl %eax, %eax\n  jne ", concat(fail, "\n")));
             },
         }
     }
-    return concat(concat(text, rt::finish(frame)), concat(errors, rt::runtime(windows)));
+    if id < 0 {
+        text = concat(text, rt::finish(frame));
+    } else {
+        text = concat(text, concat(fail, concat(":\n  movl $1, %edx\n", restore(frame))));
+    }
+    return concat(text, errors);
+}
+
+pub fn emit(program: p::Program, windows: bool) -> string {
+    if program.error != "" { return ""; }
+    mut text: = emit_body(program.entry, windows, -1, 0, 0);
+    mut base: = array_len(program.entry.code);
+    for (i: i64, header: p::Header in borrow program.headers) {
+        end: = header.name_at + byte_len(header.name);
+        text = concat(text, concat("# rb function=", concat(decimal(i), " name-bytes=")));
+        text = concat(text, concat(decimal(header.name_at), concat("..", concat(decimal(end), "\n"))));
+        text = concat(text, emit_body(program.functions[i], windows, i, array_len(header.parameters), base));
+        base = base + array_len(program.functions[i].code);
+    }
+    return concat(text, rt::runtime(windows));
 }

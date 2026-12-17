@@ -1,0 +1,60 @@
+pub type Binding { name: string, mutable: bool, start: i64 }
+
+pub enum Operand {
+    Literal { value: i64 },
+    Local { slot: i64 }
+}
+
+pub enum Action {
+    Load { input: Operand },
+    Add { input: Operand },
+    Subtract { input: Operand },
+    Multiply { input: Operand },
+    Divide { input: Operand },
+    Store { slot: i64 },
+    Call { id: i64, first: i64, count: i64 },
+    Return,
+    Print
+}
+
+pub type Instruction { action: Action, start: i64, end: i64 }
+
+pub type Header {
+    name: string, name_at: i64, parameters: [Binding],
+    start: i64, body: i64, end: i64
+}
+
+pub type Body {
+    code: [Instruction], bindings: [Binding], slots: i64
+}
+
+pub type Program {
+    entry: Body, headers: [Header], functions: [Body],
+    count: i64, error: string, at: i64
+}
+
+pub fn no_code() -> [Instruction] {
+    return array_repeat::<Instruction>(Instruction { action: Action::Print {}, start: 0, end: 0 }, 0);
+}
+
+pub fn no_bindings() -> [Binding] {
+    return array_repeat::<Binding>(Binding { name: "", mutable: false, start: 0 }, 0);
+}
+
+pub fn empty_body() -> Body {
+    return Body { code: no_code(), bindings: no_bindings(), slots: 0 };
+}
+
+pub fn lookup(borrow bindings: [Binding], name: string) -> i64 {
+    for (i: i64, binding: Binding in borrow bindings) {
+        if binding.name == name { return i; }
+    }
+    return -1;
+}
+
+pub fn function_id(borrow headers: [Header], name: string) -> i64 {
+    for (i: i64, header: Header in borrow headers) {
+        if header.name == name { return i; }
+    }
+    return -1;
+}
