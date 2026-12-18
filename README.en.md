@@ -44,6 +44,39 @@ target/harbour
 
 On Windows use `x86_64-pc-windows-msvc`. The compiler is `target/stage1/program.exe`. An optional pair of file names after the target selects the input and output, defaulting to `input.ceru` and `program.s`.
 
+## Call functions with the same name
+
+[station.ceru](examples/station.ceru) imports [tide.ceru](examples/tide.ceru) and [tower.ceru](examples/tower.ceru). All three files define `level`.
+
+```text
+1 station.ceru ── tide ──▶ 2 tide.ceru
+     │                         ▲
+     └─ tower ─▶ 3 tower.ceru ─┘ pub import … as sea
+```
+
+| Call | Calculation | Output |
+| --- | --- | ---: |
+| `tide::level(4)` | Double the tide reading | 8 |
+| `tower::level(4)` | Add the tower height of 3 to the tide level | 11 |
+| `tower::sea::level(2)` | Reach the same tide function through the public alias `sea` | 4 |
+| `level(4)` | The local function returns its argument | 4 |
+
+Use Ribuné from the Linux example above. Continue with Clang after seeing `ribune-v1 ok`.
+
+```sh
+mkdir target/station-src
+cp examples/station.ceru examples/tide.ceru examples/tower.ceru target/station-src/
+target/stage1/program --cerune-runtime-v1 --file-root target/station-src -- "$target" station.ceru station.s
+clang --target="$target" target/station-src/station.s -o target/station
+target/station
+```
+
+In `station.s`, each `# rb import` records the importing file number, UTF-8 byte offset, alias and destination. Both `tide` and `sea` refer to file 2. Instruction offsets start at zero in the defining file. For example, `bytes=51..54 file=2 source=hazard.ceru` in the [failure test](tests/compile.ceru) points to `8/n` in the second file.
+
+- Put `import "tide.ceru" as tide;` at the start of the file. Use `pub fn` to expose a function and `pub import` to expose an alias.
+- Put the files directly under the same `--file-root`. Use ASCII letters, digits, `_` and `-` followed by `.ceru`. Use consistent spelling. The loader walks imports depth first and reads each distinct name once.
+- The entry and imports together can use up to 128 files and 16 KiB. The compiler reports cycles and top-level statements in imported files at their source positions. Standard input mode (`--check`) reads one source and reports `import-needs-file` at an import.
+
 ## Check a program before generating assembly
 
 `--check` reads UTF-8 source from standard input and checks names, types and branch destinations. Try it with the executable above. It needs no file access grant.
@@ -102,7 +135,7 @@ pub fn frame_size(slots: i64) -> i64 {
 }
 ```
 
-[The test](tests/compile.ceru) appends calls to the actual source file. With 13 values, `slot_offset(12)` puts the last at `rsp+128`. The result of `frame_size(13)` is 136 bytes, including 32 for outgoing calls.
+[The test](tests/compile.ceru) imports the actual source with `import "layout.ceru" as stack;` and calls `stack::slot_offset(12)` and the other cases. With 13 values, `slot_offset(12)` puts the last at `rsp+128`. The result of `frame_size(13)` is 136 bytes, including 32 for outgoing calls.
 
 [The call example](examples/calls.ceru) shows how to check evaluation order.
 
@@ -142,15 +175,15 @@ The first `continue;` spans bytes `138..147` with LF line endings. Look it up in
 | --- | --- |
 | [Parser tests](tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` compares instruction counts, spans and errors on four routes. |
 | [Registration](tests/configure.ceru) | Lists executables, working directories, timeouts and output limits for each phase. |
-| [Instruction comparison](tests/compile.ceru) | Run two Native builds of Ribuné and the released HIR, MIR, SSA and VM executors. Compare all assembly for 18 programs and diagnostics for 49 rejected inputs. Check that both builds refuse to overwrite an existing file. |
+| [Instruction comparison](tests/compile.ceru) | Run two Native builds of Ribuné and the released HIR, MIR, SSA and VM executors. Compare all assembly for 21 programs and diagnostics for 71 rejected inputs. Check that both builds refuse to overwrite an existing file. |
 | Clang | Assembles and links the output of the native Ribuné compiler. It provides an independent reference for future Cerune tools. |
-| [Execution comparison](tests/execute.ceru) | Runs 18 executables and compares output, exit status, failure reason and position with both the Rust compiler's default executor and expected results. |
+| [Execution comparison](tests/execute.ceru) | Runs 21 executables and compares output, exit status, failure reason and position with both the Rust compiler's default executor and expected results. |
 
 Only a full pass creates `stage1/verified.txt`. CI starts in a fresh directory and fails if that file is missing.
 
 ### Check the source and executable for stage 1
 
-The [verification plan](Cerune.release.toml) runs the parser suite, a loop and a misplaced `break` on four routes each. It then gives the loop to the built compiler and checks that it reports 13 operations. Continue the Linux example above with a fresh receipt filename.
+The [verification plan](Cerune.release.toml) runs the parser suite, a loop, a misplaced `break` and an import from standard input on four routes each. It then gives the loop to the built compiler and checks that it reports 13 operations. Continue the Linux example above with a fresh receipt filename.
 
 ```sh
 cerune project release verify --manifest Cerune.toml --tests Cerune.test.toml --release Cerune.release.toml --target "$target" --allow-read . --build target/stage1 --receipt target/stage1-verification.json
@@ -201,7 +234,7 @@ The development compiler runs this check. It uses `std:bytes::read_le` to read f
 - The compiler reads `input.ceru` (UTF-8, up to 16 KiB) and creates a new `program.s` (up to 128 KiB). Literals range from 0 to 9223372036854775807. Operations and branch labels count towards the combined limit of 256 instructions across the top level and all functions. Names start with an ASCII letter or `_` and may include digits after the first character.
 - A `fn` or `pub fn` takes zero to four parameters. Parameters and results can be `i64` or `bool`. Return at the end or in both arms of an `if`/`else`. Nesting of `if`, `else if`, `while` and `for` is limited to 24 levels. Top-level statements provide the entry point. Recursion and explicit `main` are unsupported. The expression parser allows 24 nested steps, counting entry into parentheses, arguments, negation with `!` and right operands.
 - For rejected input the compiler returns `ribune-v1 error`, a reason and a byte offset when applicable. Both a successful compilation and a reported input error return status 0. Callers use a fresh directory and check for both `ribune-v1 ok` and a new output file.
-- Next, extend the five functions Ribuné can already compile to code that uses type declarations and modules. The plan is to implement machine code and object generation in [Sashimi](https://github.com/Cerune-Lang/Sashimi) and linking in [Symnexa](https://github.com/Cerune-Lang/Symnexa) using Cerune. The check above uses both Cerune libraries. Clang still assembles and links the executable.
+- Ribuné can recompile five functions from its own three modules. Next, add named types and field access. The plan is to implement machine code and object generation in [Sashimi](https://github.com/Cerune-Lang/Sashimi) and linking in [Symnexa](https://github.com/Cerune-Lang/Symnexa) using Cerune. The check above uses both Cerune libraries. Clang still assembles and links the executable.
 - Ouroboros will manage generations, provenance, launch and time limits, and route selection.
 
 ## License

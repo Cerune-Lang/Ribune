@@ -1,0 +1,6 @@
+pub fn level(n: i64) -> i64 {
+    if n > 0 { return adjust(n); }
+    return 0;
+}
+
+fn adjust(n: i64) -> i64 { return n * 2; }

@@ -24,3 +24,12 @@ stdin = "// 港\r\nbreak;\n"
 [tests.reject.expect]
 termination = "normal"
 stdout = "ribune-v1 error outside-loop byte=8\n"
+
+[tests.stdin-import]
+target = "ribune"
+routes = ["hir", "mir", "ssa", "vm"]
+args = ["--check"]
+stdin = "/* 海 */ import \"tide.ceru\" as tide;print(tide::level(1));"
+[tests.stdin-import.expect]
+termination = "normal"
+stdout = "ribune-v1 error import-needs-file byte=10\n"

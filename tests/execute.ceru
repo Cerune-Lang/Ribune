@@ -2,6 +2,10 @@ import "common.ceru" as test;
 import "std:fs" as fs;
 
 fn check(name: string, output: string, reason: string, node: string, stop: string) -> bool {
+    return check_origin(name, output, reason, node, stop, "", "");
+}
+
+fn check_origin(name: string, output: string, reason: string, node: string, stop: string, file: string, origin: string) -> bool {
     source: = concat(test::arg(0), concat("/", concat(name, ".ceru")));
     reference: = test::run("reference", array_copy(["run", source, "--diagnostic-format", "runtime-v1"]));
     generated: = test::run(name, array_repeat::<string>("", 0));
@@ -15,9 +19,9 @@ fn check(name: string, output: string, reason: string, node: string, stop: strin
             return false;
         }
     } else {
-        bytes: = concat(" bytes=", concat(stop, "\n"));
-        expected: = concat("cerune: runtime-v1 code=", concat(reason, concat(" node=", concat(node, bytes))));
-        actual: = concat("ribune-v1 ", concat(reason, bytes));
+        bytes: = concat(" bytes=", stop);
+        expected: = concat("cerune: runtime-v1 code=", concat(reason, concat(" node=", concat(node, concat(file, concat(bytes, "\n"))))));
+        actual: = concat("ribune-v1 ", concat(reason, concat(bytes, concat(origin, "\n"))));
         if reference.exit != 1 || generated.exit != 1 || reference.err != expected || generated.err != actual {
             print(concat("wrong stop ", name));
             return false;
@@ -30,13 +34,16 @@ fn check(name: string, output: string, reason: string, node: string, stop: strin
 fn main() -> void {
     summary: = fs::read_text("compiled.txt", 128);
     if summary != test::summary() { return; }
+    if !check("station", "8\n11\n4\n4\n", "", "", "") { return; }
+    if !check("mirror", "6\n9\n", "", "", "") { return; }
+    if !check_origin("coast", "3\n5\n", "division-by-zero", "3", "51..54", " file=2", " file=2 source=hazard.ceru") { return; }
     if !check("harbour", "17\n-3\n", "", "", "") { return; }
     if !check("limits", "0\n9223372036854775807\n-9223372036854775808\n", "", "", "") { return; }
     if !check("overflow", "7\n", "integer-overflow", "3", "16..39") { return; }
     if !check("underflow", "12\n", "integer-overflow", "3", "26..49") { return; }
     if !check("locals", "17\n20\n15\n-3\n19\n19\n", "", "", "") { return; }
     if !check("assign", "9223372036854775807\n", "integer-overflow", "5", "55..60") { return; }
-    if !check("layout", "32\n128\n40\n40\n56\n136\n", "", "", "") { return; }
+    if !check("stack", "32\n128\n40\n40\n56\n136\n", "", "", "") { return; }
     if !check("calls", "1\n2\n3\n4\n1334\n100\n-4\n", "", "", "") { return; }
     if !check("divzero", "7\n", "division-by-zero", "11", "181..186") { return; }
     if !check("divmin", "8\n", "division-overflow", "1", "41..46") { return; }
@@ -50,12 +57,12 @@ fn main() -> void {
         else { classes = concat(classes, "false\n"); }
     }
     if !check("classify", classes, "", "", "") { return; }
-    if !check("width", "1\n1\n2\n5\n19\n", "", "", "") { return; }
+    if !check("digits", "1\n1\n2\n5\n19\n", "", "", "") { return; }
     if !check("decide", "true\n0\n1\n2\ntrue\n10\n20\n30\n", "", "", "") { return; }
     if !check("steps", "1\n20\n2\n3\ntrue\n", "", "", "") { return; }
     if !check("guarded", "1\n3\n", "division-by-zero", "23", "99..110") { return; }
     mut lines: = "";
     for (mut i: = 0; i < 128; i = i + 1) { lines = concat(lines, "1\n"); }
     if !check("full", lines, "", "", "") { return; }
-    fs::write_new("verified.txt", concat(summary, "harbour 17 -3\nlimits 0 MAX MIN\nfull 128 lines\noverflow 7 bytes=16..39\nunderflow 12 bytes=26..49\nlocals 17 20 15 -3 19 19\nassign MAX bytes=55..60\nlayout 32 128 40 40 56 136\ncalls 1 2 3 4 1334 100 -4\ndivzero 7 bytes=181..186\ndivmin 8 bytes=41..46\nmulmax MAX bytes=43..50\nbeacons 0 2 4 2 10\nclassify 256 bytes x 2\nwidth 1 1 2 5 19\ndecide true 0 1 2 true 10 20 30\nsteps 1 20 2 3 true\nguarded 1 3 bytes=99..110\n"), 512);
+    fs::write_new("verified.txt", concat(summary, "station 8 11 4 4\nmirror 6 9\ncoast 3 5 hazard.ceru bytes=51..54\nharbour 17 -3\nlimits 0 MAX MIN\nfull 128 lines\noverflow 7 bytes=16..39\nunderflow 12 bytes=26..49\nlocals 17 20 15 -3 19 19\nassign MAX bytes=55..60\nstack 32 128 40 40 56 136\ncalls 1 2 3 4 1334 100 -4\ndivzero 7 bytes=181..186\ndivmin 8 bytes=41..46\nmulmax MAX bytes=43..50\nbeacons 0 2 4 2 10\nclassify 256 bytes x 2\ndigits 1 1 2 5 19\ndecide true 0 1 2 true 10 20 30\nsteps 1 20 2 3 true\nguarded 1 3 bytes=99..110\n"), 1024);
 }

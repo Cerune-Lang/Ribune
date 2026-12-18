@@ -1,0 +1,108 @@
+import "model.ceru" as m;
+import "lex.ceru" as lex;
+import "ascii.ceru" as ascii;
+import "std:fs" as fs;
+import "std:string" as str;
+
+pub type File { name: string, text: string, body: i64 }
+pub type Graph { files: [File], imports: [m::Import], error: string, origin: string, at: i64 }
+
+pub fn no_imports() -> [m::Import] {
+    return array_repeat::<m::Import>(m::Import { owner: 0, target: 0, alias: "", exposed: false, at: 0 }, 0);
+}
+
+fn fail(reason: string, id: i64, file: string, at: i64) -> Graph {
+    mut origin: = file;
+    if id == 0 { origin = ""; }
+    return Graph { files: array_repeat::<File>(File { name: "", text: "", body: 0 }, 0),
+        imports: no_imports(), error: reason, origin: origin, at: at };
+}
+
+// std:fs accepts a single component. Only a literal sibling name reaches
+// read_text, assembly comments and runtime diagnostics.
+fn path(text: string, start: i64) -> string {
+    if lex::peek(text, start) != 34 { return ""; }
+    mut pos: = start + 1;
+    while pos < byte_len(text) && lex::peek(text, pos) != 46 {
+        c: = lex::peek(text, pos);
+        if !ascii::initial(c) && !ascii::digit(c) && c != 45 { return ""; }
+        pos = pos + 1;
+    }
+    if pos == start + 1 || pos - start + 4 > 255 || lex::peek(text, pos) != 46 ||
+        lex::word(text, pos + 1) != "ceru" || lex::peek(text, pos + 5) != 34 { return ""; }
+    mut name: = array_repeat::<u8>(0u8, pos - start + 4);
+    for (mut i: = 0; i < array_len(name); i = i + 1) { name[i] = text[start + 1 + i]; }
+    return str::from_utf8(name);
+}
+
+fn valid_alias(name: string) -> bool {
+    if !lex::identifier(name) { return false; }
+    for (reserved: string in ["infer", "convert", "byte_len", "array_len", "string", "bool",
+        "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64"]) {
+        if name == reserved { return false; }
+    }
+    return true;
+}
+
+// The explicit stack holds the open files. Keep the next token in each
+// file so that returning from an import resumes the original source.
+pub fn load(entry: string, text: string) -> Graph {
+    mut files: = array_repeat::<File>(File { name: entry, text: text, body: 0 }, 1);
+    mut imports: = no_imports();
+    mut stack: = array_repeat::<i64>(0, 128);
+    mut depth: = 0;
+    mut total: = byte_len(text);
+    while depth >= 0 {
+        owner: = stack[depth];
+        file: = files[owner];
+        if file.body == 0 {
+            open: = lex::unclosed_comment(file.text);
+            if open >= 0 { return fail("unterminated-block-comment", owner, file.name, open); }
+        }
+        at: = lex::skip(file.text, file.body);
+        mut pos: = at;
+        exposed: = lex::word(file.text, pos) == "pub";
+        if exposed { pos = lex::skip(file.text, pos + 3); }
+        if lex::word(file.text, pos) != "import" {
+            files[owner] = File { name: file.name, text: file.text, body: at };
+            depth = depth - 1;
+            continue;
+        }
+        if entry == "" { return fail("import-needs-file", owner, file.name, pos); }
+        pos = lex::skip(file.text, pos + 6);
+        name: = path(file.text, pos);
+        if name == "" { return fail("invalid-import-path", owner, file.name, pos); }
+        pos = lex::skip(file.text, pos + byte_len(name) + 2);
+        if lex::word(file.text, pos) != "as" { return fail("expected-as", owner, file.name, pos); }
+        pos = lex::skip(file.text, pos + 2);
+        alias: = lex::word(file.text, pos);
+        if !valid_alias(alias) { return fail("invalid-alias", owner, file.name, pos); }
+        if m::import_id(borrow imports, owner, alias) >= 0 { return fail("duplicate-alias", owner, file.name, pos); }
+        pos = lex::skip(file.text, pos + byte_len(alias));
+        if lex::peek(file.text, pos) != 59 { return fail("expected-semicolon", owner, file.name, pos); }
+        files[owner] = File { name: file.name, text: file.text, body: pos + 1 };
+
+        mut target: = -1;
+        for (i: i64, known: File in borrow files) {
+            if known.name == name { target = i; break; }
+        }
+        if target < 0 {
+            target = array_len(files);
+            if target >= 128 { return fail("file-limit", owner, file.name, at); }
+            contents: = fs::read_text(name, 16384);
+            total = total + byte_len(contents);
+            if total > 16384 { return fail("source-limit", owner, file.name, at); }
+            files = array_append(files, File { name: name, text: contents, body: 0 });
+            depth = depth + 1;
+            stack[depth] = target;
+        } else {
+            for (mut i: = 0; i <= depth; i = i + 1) {
+                if stack[i] == target { return fail("import-cycle", owner, file.name, at); }
+            }
+        }
+        imports = array_append(imports, m::Import {
+            owner: owner, target: target, alias: alias, exposed: exposed, at: at
+        });
+    }
+    return Graph { files: files, imports: imports, error: "", origin: "", at: 0 };
+}

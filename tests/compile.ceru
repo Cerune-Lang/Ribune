@@ -1,4 +1,5 @@
 import "std:fs" as fs;
+import "std:string" as str;
 import "common.ceru" as test;
 import "../src/parser.ceru" as frontend;
 import "../src/model.ceru" as m;
@@ -93,6 +94,11 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
             return false;
         }
     }
+    if name == "station" {
+        if !contains(native, "# rb import file=3 byte=0 alias=sea target=2 source=tide.ceru\n") ||
+            contains(native, "# rb function=5 ") { return false; }
+    }
+    if name == "coast" && !contains(native, "bytes=51..54 file=2 source=hazard.ceru\n") { return false; }
     if name == "harbour" {
         if !contains(native, "# rb 1 bytes=40..46\n") { return false; }
         probe("probe.s", source, native);
@@ -146,8 +152,63 @@ fn check_limits() -> bool {
     return check_input(array_repeat::<u8>(0u8, 0), "ribune-v1 error expected-statement byte=0\n");
 }
 
+// The helper prints the file followed by one LF. Preserve every byte of
+// the source itself, including a pre-existing CR/LF or a final blank line.
+fn source(dir: string, file: string) -> string {
+    result: = test::run("reference", array_copy(["run", "tests/source.ceru", "--file-root", dir, "--", file]));
+    if result.exit != 0 || result.err != "" || byte_len(result.out) == 0 { return ""; }
+    data: = str::to_bytes(result.out);
+    end: = array_len(data) - 1;
+    if data[end] != 10u8 { return ""; }
+    return str::from_utf8(array_copy_range(data, 0, end));
+}
+
+fn module_cases() -> bool {
+    for (name: string in ["tide.ceru", "tower.ceru"]) {
+        library: = source("examples", name);
+        if library == "" { return false; }
+        fs::write_new(name, library, 4095);
+    }
+    if !check("station", source("examples", "station.ceru"), "40", "") { return false; }
+    // The same branch in two files must produce distinct assembly labels.
+    fs::write_new("same1.ceru", "pub fn tick(n:i64)->i64{if n>0{return 6;}return 0;}", 256);
+    fs::write_new("same2.ceru", "pub fn tick(n:i64)->i64{if n>0{return 9;}return 0;}", 256);
+    if !check("mirror", "import \"same1.ceru\" as l; import \"same2.ceru\" as r;print(l::tick(1));print(r::tick(1));", "24", "") { return false; }
+    fs::write_new("hazard.ceru", "// 海\r\npub fn ratio(n:i64)->i64{ print(5); return 8/n; }", 256);
+    if !check("coast", "import \"hazard.ceru\" as h;print(3);print(h::ratio(0));print(9);", "13", "") { return false; }
+
+    fs::write_new("back.ceru", "import \"cycle.ceru\" as route;", 256);
+    fs::write_new("closed.ceru", "import \"tide.ceru\" as tide;", 256);
+    fs::write_new("broken_module.ceru", "// 海\r\npub fn x()->i64{return unknown;}", 256);
+    fs::write_new("self_module.ceru", "fn recursive()->i64{return recursive();}", 256);
+    fs::write_new("printed.ceru", "print(33);", 256);
+    if !check("lateimport", "print(3);import \"tide.ceru\" as t;", "", "late-import byte=9") { return false; }
+    if !check("notfile", "import \"../tide.ceru\" as t;", "", "invalid-import-path byte=7") { return false; }
+    if !check("punctuation", "import \"a#.ceru\" as t;", "", "invalid-import-path byte=7") { return false; }
+    if !check("devicepath", "import \"d:lib.ceru\" as t;", "", "invalid-import-path byte=7") { return false; }
+    if !check("as_missing", "import \"tide.ceru\" t;", "", "expected-as byte=19") { return false; }
+    if !check("alias_twice", "import \"tide.ceru\" as t;import \"tower.ceru\" as t;", "", "duplicate-alias byte=47") { return false; }
+    if !check("builtin_alias", "import \"tide.ceru\" as i64;", "", "invalid-alias byte=22") { return false; }
+    if !check("rebind", "import \"tide.ceru\" as t;t:=2;", "", "alias-conflict byte=24") { return false; }
+    if !check("shadow_fn", "import \"tide.ceru\" as t;fn t()->i64{return 5;}", "", "alias-conflict byte=27") { return false; }
+    if !check("shadow_arg", "import \"tide.ceru\" as t;fn f(t:i64)->i64{return t;}", "", "alias-conflict byte=29") { return false; }
+    if !check("cycle", "import \"back.ceru\" as back;", "", "import-cycle byte=0 source=back.ceru") { return false; }
+    if !check("reenter", "import \"reenter.ceru\" as self;", "", "import-cycle byte=0") { return false; }
+    if !check("wrong_module", "import \"tide.ceru\" as t;print(x::level(1));", "", "unknown-alias byte=30") { return false; }
+    if !check("unqualified", "import \"tide.ceru\" as t;print(level(1));", "", "unknown-function byte=30") { return false; }
+    if !check("unexported", "import \"tide.ceru\" as t;print(t::adjust(1));", "", "private-function byte=33") { return false; }
+    if !check("concealed", "import \"closed.ceru\" as c;print(c::tide::level(2));", "", "private-alias byte=35") { return false; }
+    if !check("module_body", "import \"printed.ceru\" as t;print(1);", "", "module-statement byte=0 source=printed.ceru") { return false; }
+    if !check("bad_module", "import \"broken_module.ceru\" as b;print(1);", "", "unknown-binding byte=31 source=broken_module.ceru") { return false; }
+    if !check("module_rec", "import \"self_module.ceru\" as b;print(1);", "", "recursive-call byte=27 source=self_module.ceru") { return false; }
+    if !check("missing_pub", "import \"tide.ceru\" as t;print(t::not_here(1));", "", "unknown-function byte=33") { return false; }
+    if !check("bare_alias", "import \"tide.ceru\" as t;print(t::);", "", "expected-name byte=33") { return false; }
+    if !check("wrong_kind", "import \"tide.ceru\" as t;print(t::level(true));", "", "argument-type byte=39") { return false; }
+    return true;
+}
+
 fn main() -> void {
-    if !check_limits() { return; }
+    if !check_limits() || !module_cases() { return; }
     if !check("harbour", "// 灯台から見える船の数\nprint(15 + 5 - 3);\nprint(9 - 12);\n", "7", "") { return; }
     if !check("limits", "// .globl injected_label\nprint(0);print(9223372036854775807);print(0-9223372036854775807-1);", "8", "") { return; }
     if !check("overflow", "print(7);\nprint(9223372036854775807 + 1);\n", "5", "") { return; }
@@ -161,23 +222,22 @@ fn main() -> void {
     if !check("locals", locals, "52", "") { return; }
     if !check("assign", "// 港\nmut n: i64 = 9223372036854775807;\nprint(n);\nn = n + 1;\nprint(3);\n", "9", "") { return; }
     // Compile the very functions that positioned the stack slots during this run.
-    layout: = test::run("reference", array_copy(["run", "tests/source.ceru", "--file-root", "src", "--", "layout.ceru"]));
-    if layout.exit != 0 || layout.err != "" { return; }
-    input: = concat(layout.out, "print(slot_offset(0));print(slot_offset(12));print(frame_size(0));print(frame_size(1));print(frame_size(2));print(frame_size(13));");
-    if !check("layout", input, "41", "") { return; }
-    calls: = test::run("reference", array_copy(["run", "tests/source.ceru", "--file-root", "examples", "--", "calls.ceru"]));
-    if calls.exit != 0 || calls.err != "" { return; }
-    if !check("calls", calls.out, "53", "") { return; }
+    stack: = source("src", "layout.ceru");
+    if stack == "" { return; }
+    fs::write_new("layout.ceru", stack, 4095);
+    if !check("stack", "import \"layout.ceru\" as stack;print(stack::slot_offset(0));print(stack::slot_offset(12));print(stack::frame_size(0));print(stack::frame_size(1));print(stack::frame_size(2));print(stack::frame_size(13));", "41", "") { return; }
+    if !check("calls", source("examples", "calls.ceru"), "53", "") { return; }
     if !check("divzero", "// 海\nprint(sum(ratio(7, 0), later()));\nfn sum(a: i64, b: i64) -> i64 { return a+b; }\nfn later() -> i64 { print(99); return 1; }\nfn ratio(n: i64, d: i64) -> i64 { print(n); return n / d; }\n", "22", "") { return; }
     if !check("divmin", "fn ratio(n: i64, d: i64) -> i64 { return n / d; }\nprint(8);\nprint(ratio(0-9223372036854775807-1, 0-1));\n", "14", "") { return; }
     if !check("mulmax", "fn twice(x: i64) -> i64 { print(x); return (x * 2); }\nprint(twice(9223372036854775807));\n", "9", "") { return; }
-    ascii: = test::run("reference", array_copy(["run", "tests/source.ceru", "--file-root", "src", "--", "ascii.ceru"]));
-    width: = test::run("reference", array_copy(["run", "tests/source.ceru", "--file-root", "src", "--", "width.ceru"]));
-    beacons: = test::run("reference", array_copy(["run", "tests/source.ceru", "--file-root", "examples", "--", "beacons.ceru"]));
-    if ascii.exit != 0 || ascii.err != "" || width.exit != 0 || width.err != "" || beacons.exit != 0 || beacons.err != "" { return; }
-    if !check("classify", concat(ascii.out, "for (mut c: = 0; c < 256; c = c + 1) { print(digit(c)); print(initial(c)); }"), "46", "") { return; }
-    if !check("width", concat(width.out, "print(decimal_width(0));print(decimal_width(9));print(decimal_width(10));print(decimal_width(12345));print(decimal_width(9223372036854775807));"), "38", "") { return; }
-    if !check("beacons", beacons.out, "58", "") { return; }
+    for (name: string in ["ascii.ceru", "width.ceru"]) {
+        library: = source("src", name);
+        if library == "" { return; }
+        fs::write_new(name, library, 4095);
+    }
+    if !check("classify", "import \"ascii.ceru\" as a;for (mut c: = 0; c < 256; c = c + 1) { print(a::digit(c)); print(a::initial(c)); }", "46", "") { return; }
+    if !check("digits", "import \"width.ceru\" as w;print(w::decimal_width(0));print(w::decimal_width(9));print(w::decimal_width(10));print(w::decimal_width(12345));print(w::decimal_width(9223372036854775807));", "38", "") { return; }
+    if !check("beacons", source("examples", "beacons.ceru"), "58", "") { return; }
     if !check("decide", "fn seen(n: i64) -> bool { print(n); return n != 0; }\nmut ready: bool = false;\nif ready && seen(9) { print(99); }\nready = !ready;\nprint(ready || seen(8));\nprint(seen(0) || seen(1) && seen(2));\nprint(choose(0 - 1));print(choose(0));print(choose(1));\nfn choose(n: i64) -> i64 {\n    // } and { are comments\n    if n < 0 { return 10; }\n    else if n == 0 { return 20; }\n    else if n < 2 { return 30; }\n    else { return 40; }\n}\n", "80", "") { return; }
     if !check("guarded", "mut i: = 0;\nwhile i < 4 {\n    i = i + 1;\n    if i == 2 { continue; }\n    print(i);\n    if i > 2 && 8 / (3 - i) == 1 { print(99); }\n}\nprint(0);\n", "36", "") { return; }
     if !check("steps", "fn step(n: i64) -> i64 { print(n); return n + 1; }\nmut i: = 0;\nfor (i = 1; i <= 4; i = step(i)) {\n    if i == 1 { continue; }\n    if i == 3 { break; }\n    print(20);\n}\nprint(i);\nwhile false { print(0 - 9223372036854775807 - 2); }\nfn flip(p: bool) -> bool { return !p; }\nprint(flip(true) == false);", "51", "") { return; }

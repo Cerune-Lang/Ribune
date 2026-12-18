@@ -16,7 +16,8 @@ fn fail(reason: string, at: i64) -> Statement {
 }
 
 pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
-        borrow headers: [m::Header], id: i64, scope: i64, free: i64,
+        borrow headers: [m::Header], source: i64, borrow imports: [m::Import],
+        id: i64, scope: i64, free: i64,
         initializer: bool, update: bool) -> Statement {
     mut name_at: = statement;
     mut name: = lex::word(text, statement);
@@ -47,6 +48,7 @@ pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
         index: = m::lookup(borrow bindings, name);
         declare = lex::peek(text, pos) == 58;
         if declare {
+            if m::import_id(borrow imports, source, name) >= 0 { return fail("alias-conflict", name_at); }
             if update { return fail("expected-assignment", statement); }
             if index >= scope { return fail("duplicate-binding", statement); }
             slot = free;
@@ -67,7 +69,7 @@ pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
         if lex::peek(text, pos) != 61 { return fail("expected-equals", pos); }
         pos = lex::skip(text, pos + 1);
     }
-    part: = expr::parse(text, pos, borrow bindings, borrow headers, 1, free, 0);
+    part: = expr::parse(text, pos, borrow bindings, borrow headers, source, borrow imports, 1, free, 0);
     if part.error != "" { return fail(part.error, part.at); }
     if returning && headers[id].boolean != part.boolean { return fail("return-type", pos); }
     if kind != "infer" && (kind == "bool") != part.boolean { return fail("binding-type", pos); }

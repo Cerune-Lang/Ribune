@@ -4,7 +4,7 @@ import "model.ceru" as m;
 pub type Index { headers: [m::Header], error: string, at: i64 }
 
 pub fn empty() -> [m::Header] {
-    h: = m::Header { name: "", name_at: 0, parameters: m::no_bindings(), boolean: false, start: 0, body: 0, end: 0 };
+    h: = m::Header { source: 0, exposed: false, name: "", name_at: 0, parameters: m::no_bindings(), boolean: false, start: 0, body: 0, end: 0 };
     return array_repeat::<m::Header>(h, 0);
 }
 
@@ -35,18 +35,22 @@ fn scan(text: string, from: i64, body: bool) -> i64 {
 }
 
 // Collect signatures first so calls may precede the definition.
-pub fn index(text: string) -> Index {
+pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import]) -> Index {
     mut headers: = empty();
-    mut pos: = lex::skip(text, 0);
+    mut pos: = from;
     while pos < byte_len(text) {
         start: = pos;
         mut keyword: = lex::word(text, pos);
-        if keyword == "pub" {
+        exposed: = keyword == "pub";
+        if exposed {
             pos = lex::skip(text, pos + 3);
             keyword = lex::word(text, pos);
+            if keyword == "import" { return fail("late-import", pos); }
             if keyword != "fn" { return fail("expected-function", pos); }
         }
         if keyword != "fn" {
+            if keyword == "import" { return fail("late-import", pos); }
+            if source != 0 { return fail("module-statement", pos); }
             pos = lex::skip(text, scan(text, pos, false) + 1);
             continue;
         }
@@ -54,8 +58,9 @@ pub fn index(text: string) -> Index {
         name_at: = lex::skip(text, pos + 2);
         name: = lex::word(text, name_at);
         if !lex::identifier(name) { return fail("expected-name", name_at); }
-        if name == "main" { return fail("explicit-main-unsupported", name_at); }
-        if m::function_id(borrow headers, name) >= 0 { return fail("duplicate-function", name_at); }
+        if name == "main" && source == 0 { return fail("explicit-main-unsupported", name_at); }
+        if m::import_id(borrow imports, source, name) >= 0 { return fail("alias-conflict", name_at); }
+        if m::function_id(borrow headers, source, name) >= 0 { return fail("duplicate-function", name_at); }
         pos = lex::skip(text, name_at + byte_len(name));
         if lex::peek(text, pos) != 40 { return fail("expected-open-paren", pos); }
         pos = lex::skip(text, pos + 1);
@@ -65,6 +70,7 @@ pub fn index(text: string) -> Index {
                 if array_len(parameters) == 4 { return fail("parameter-limit", pos); }
                 arg: = lex::word(text, pos);
                 if !lex::identifier(arg) { return fail("expected-name", pos); }
+                if m::import_id(borrow imports, source, arg) >= 0 { return fail("alias-conflict", pos); }
                 if m::lookup(borrow parameters, arg) >= 0 { return fail("duplicate-parameter", pos); }
                 arg_at: = pos;
                 pos = lex::skip(text, pos + byte_len(arg));
@@ -93,7 +99,7 @@ pub fn index(text: string) -> Index {
         end: = scan(text, body, true);
         if end == byte_len(text) { return fail("expected-close-brace", end); }
         headers = array_append(headers, m::Header {
-            name: name, name_at: name_at, parameters: parameters, boolean: result == "bool", start: start, body: body, end: end
+            source: source, exposed: exposed, name: name, name_at: name_at, parameters: parameters, boolean: result == "bool", start: start, body: body, end: end
         });
         pos = lex::skip(text, end + 1);
     }
@@ -120,7 +126,9 @@ fn callee(action: m::Action) -> i64 {
 
 // Until calls have a depth guard, reject even conditional cycles. Inspect
 // all call sites, including unused functions and short-circuited operands.
-pub fn cycle(borrow functions: [m::Body]) -> i64 {
+pub type Cycle { header: i64, at: i64 }
+
+pub fn cycle(borrow functions: [m::Body]) -> Cycle {
     count: = array_len(functions);
     mut visiting: = array_repeat::<bool>(false, count);
     mut done: = array_repeat::<bool>(false, count);
@@ -144,7 +152,7 @@ pub fn cycle(borrow functions: [m::Body]) -> i64 {
             op: = functions[id].code[pos];
             dest: = callee(op.action);
             if dest < 0 { continue; }
-            if visiting[dest] { return op.start; }
+            if visiting[dest] { return Cycle { header: id, at: op.start }; }
             if !done[dest] {
                 top = top + 1;
                 path[top] = dest;
@@ -152,5 +160,5 @@ pub fn cycle(borrow functions: [m::Body]) -> i64 {
             }
         }
     }
-    return -1;
+    return Cycle { header: -1, at: 0 };
 }
