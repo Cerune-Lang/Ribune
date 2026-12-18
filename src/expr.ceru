@@ -66,7 +66,7 @@ fn save(slot: i64, start: i64, end: i64) -> m::Instruction {
 }
 
 pub fn parse(text: string, start: i64, borrow bindings: [m::Binding], borrow headers: [m::Header],
-        minimum: i64, scratch: i64, depth: i64) -> Expr {
+        source: i64, borrow imports: [m::Import], minimum: i64, scratch: i64, depth: i64) -> Expr {
     if depth > 24 { return fail("expression-depth", start); }
     mut code: = m::no_code();
     mut pos: = start;
@@ -86,7 +86,7 @@ pub fn parse(text: string, start: i64, borrow bindings: [m::Binding], borrow hea
         }
         input = m::Operand::Literal { value: value };
     } else if lex::peek(text, pos) == 33 {
-        item: = parse(text, lex::skip(text, pos + 1), borrow bindings, borrow headers, 7, scratch, depth + 1);
+        item: = parse(text, lex::skip(text, pos + 1), borrow bindings, borrow headers, source, borrow imports, 7, scratch, depth + 1);
         if item.error != "" { return item; }
         if !item.boolean { return fail("expected-bool", pos); }
         if array_len(item.code) >= 256 { return fail("instruction-limit", pos); }
@@ -96,7 +96,7 @@ pub fn parse(text: string, start: i64, borrow bindings: [m::Binding], borrow hea
         pos = item.at;
         code = array_append(item.code, op(m::Action::Compare { relation: m::Relation::Equal {}, input: input }, start, pos));
     } else if lex::peek(text, pos) == 40 {
-        inner: = parse(text, lex::skip(text, pos + 1), borrow bindings, borrow headers, 1, scratch, depth + 1);
+        inner: = parse(text, lex::skip(text, pos + 1), borrow bindings, borrow headers, source, borrow imports, 1, scratch, depth + 1);
         if inner.error != "" { return inner; }
         pos = lex::skip(text, inner.at);
         if lex::peek(text, pos) != 41 { return fail("expected-close-paren", pos); }
@@ -110,10 +110,24 @@ pub fn parse(text: string, start: i64, borrow bindings: [m::Binding], borrow hea
         last: = array_len(code) - 1;
         code[last] = op(code[last].action, start, pos);
     } else {
-        name: = lex::word(text, pos);
+        mut name: = lex::word(text, pos);
         if name != "true" && name != "false" && !lex::identifier(name) { return fail("expected-operand", pos); }
         pos = pos + byte_len(name);
-        open: = lex::skip(text, pos);
+        mut open: = lex::skip(text, pos);
+        mut owner: = source;
+        mut name_at: = start;
+        while lex::peek(text, open) == 58 && lex::peek(text, open + 1) == 58 {
+            link: = m::import_id(borrow imports, owner, name);
+            if link < 0 { return fail("unknown-alias", name_at); }
+            if owner != source && !imports[link].exposed { return fail("private-alias", name_at); }
+            owner = imports[link].target;
+            name_at = lex::skip(text, open + 2);
+            name = lex::word(text, name_at);
+            if !lex::identifier(name) { return fail("expected-name", name_at); }
+            pos = name_at + byte_len(name);
+            open = lex::skip(text, pos);
+        }
+        if owner != source && lex::peek(text, open) != 40 { return fail("expected-open-paren", open); }
         if name == "true" || name == "false" {
             boolean = true;
             if name == "true" { input = m::Operand::Literal { value: 1 }; }
@@ -123,8 +137,9 @@ pub fn parse(text: string, start: i64, borrow bindings: [m::Binding], borrow hea
             boolean = bindings[local].boolean;
             input = m::Operand::Local { slot: bindings[local].slot };
         } else {
-            id: = m::function_id(borrow headers, name);
-            if id < 0 { return fail("unknown-function", start); }
+            id: = m::function_id(borrow headers, owner, name);
+            if id < 0 { return fail("unknown-function", name_at); }
+            if owner != source && !headers[id].exposed { return fail("private-function", name_at); }
             plain = false;
             boolean = headers[id].boolean;
             pos = lex::skip(text, open + 1);
@@ -136,7 +151,7 @@ pub fn parse(text: string, start: i64, borrow bindings: [m::Binding], borrow hea
                 }
                 if lex::peek(text, pos) == 41 { return fail("argument-count", pos); }
                 // Keep earlier arguments live across calls in the next argument.
-                arg: = parse(text, pos, borrow bindings, borrow headers, 1, scratch + i, depth + 1);
+                arg: = parse(text, pos, borrow bindings, borrow headers, source, borrow imports, 1, scratch + i, depth + 1);
                 if arg.error != "" { return arg; }
                 if arg.boolean != headers[id].parameters[i].boolean { return fail("argument-type", pos); }
                 if array_len(code) + array_len(arg.code) + 2 > 256 { return fail("instruction-limit", pos); }
@@ -159,7 +174,7 @@ pub fn parse(text: string, start: i64, borrow bindings: [m::Binding], borrow hea
         if rank < minimum { break; }
         plain = false;
         from: = lex::skip(text, at + byte_len(operator));
-        right: = parse(text, from, borrow bindings, borrow headers, rank + 1, scratch + 1, depth + 1);
+        right: = parse(text, from, borrow bindings, borrow headers, source, borrow imports, rank + 1, scratch + 1, depth + 1);
         if right.error != "" { return right; }
         if boolean != right.boolean { return fail("operand-type", at); }
         if rank <= 2 {

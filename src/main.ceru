@@ -28,14 +28,16 @@ fn check_source() -> void {
     }
     program: = parser::parse(str::from_utf8(bytes));
     if program.error != "" {
-        report(program.error, program.at);
+        report(program.error, program.at, program.origin);
         return;
     }
     print(concat("ribune-v1 checked instructions=", x64::decimal(program.count)));
 }
 
-fn report(reason: string, at: i64) -> void {
-    print(concat("ribune-v1 error ", concat(reason, concat(" byte=", x64::decimal(at)))));
+fn report(reason: string, at: i64, origin: string) -> void {
+    mut message: = concat("ribune-v1 error ", concat(reason, concat(" byte=", x64::decimal(at))));
+    if origin != "" { message = concat(message, concat(" source=", origin)); }
+    print(message);
 }
 
 fn main() -> void {
@@ -69,9 +71,9 @@ fn main() -> void {
         }
     }
     source: = fs::read_text(input, 16384);
-    program: = parser::parse(source);
+    program: = parser::parse_file(input, source);
     if program.error != "" {
-        report(program.error, program.at);
+        report(program.error, program.at, program.origin);
         return;
     }
     assembly: = x64::emit(program, windows);

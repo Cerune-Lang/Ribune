@@ -1,0 +1,7 @@
+pub import "tide.ceru" as sea;
+
+pub fn level(n: i64) -> i64 {
+    return adjust(sea::level(n));
+}
+
+fn adjust(n: i64) -> i64 { return n + 3; }

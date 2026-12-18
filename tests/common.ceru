@@ -41,4 +41,4 @@ pub fn run_input(tool: string, args: [string], input: [u8]) -> Result {
     return Result { exit: status, out: str::from_utf8(result.stdout), err: str::from_utf8(result.stderr) };
 }
 
-pub fn summary() -> string { return "5 routes, 2 stage 1 compilers, 18 programs, 49 rejections\n"; }
+pub fn summary() -> string { return "5 routes, 2 stage 1 compilers, 21 programs, 71 rejections\n"; }

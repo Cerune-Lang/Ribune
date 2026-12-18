@@ -105,7 +105,7 @@ pub fn destination(role: p::Label, site: i64) -> string {
 
 // Private functions return the i64 in rax and an already-reported failure in edx.
 // Save the arguments before the body makes its first call.
-fn emit_body(body: p::Body, windows: bool, id: i64, arity: i64, base: i64) -> string {
+fn emit_body(body: p::Body, windows: bool, id: i64, arity: i64, base: i64, source: i64, origin: string) -> string {
     frame: = decimal(layout::frame_size(body.slots));
     mut text: = "";
     mut fail: = ".Lfail";
@@ -124,13 +124,16 @@ fn emit_body(body: p::Body, windows: bool, id: i64, arity: i64, base: i64) -> st
         end: = binding.start + byte_len(binding.name);
         text = concat(text, concat("# rb local=", concat(decimal(i), " name-bytes=")));
         text = concat(text, concat(decimal(binding.start), concat("..", decimal(end))));
-        text = concat(text, concat(" rsp+", concat(position(i), "\n")));
+        text = concat(text, concat(" rsp+", concat(position(i), concat(origin, "\n"))));
     }
+    // Two modules can place their loops at the very same byte.
+    mut suffix: = "";
+    if source != 0 { suffix = concat("_s", decimal(source + 1)); }
     mut errors: = "";
     for (mut i: = 0; i < array_len(body.code); i = i + 1) {
         op: = body.code[i];
         label: = decimal(base + i);
-        bytes: = span(op);
+        bytes: = concat(span(op), origin);
         text = concat(text, concat("# rb ", concat(label, concat(" bytes=", concat(bytes, "\n")))));
         text = concat(text, concat(".Lrb", concat(label, ":\n")));
         match op.action {
@@ -171,10 +174,10 @@ fn emit_body(body: p::Body, windows: bool, id: i64, arity: i64, base: i64) -> st
                 text = concat(text, " %al\n  movzbq %al, %rax\n");
             },
             p::Action::Jump { test: test, label: role, site: site } => {
-                text = concat(text, concat(branch(test), concat(destination(role, site), "\n")));
+                text = concat(text, concat(branch(test), concat(concat(destination(role, site), suffix), "\n")));
             },
             p::Action::Mark { label: role, site: site } => {
-                text = concat(text, concat(destination(role, site), ":\n"));
+                text = concat(text, concat(concat(destination(role, site), suffix), ":\n"));
             },
             p::Action::PrintBool {} => {
                 text = concat(text, concat("  call rb_print_bool\n  testl %eax, %eax\n  jne ", concat(fail, "\n")));
@@ -194,13 +197,24 @@ fn emit_body(body: p::Body, windows: bool, id: i64, arity: i64, base: i64) -> st
 
 pub fn emit(program: p::Program, windows: bool) -> string {
     if program.error != "" { return ""; }
-    mut text: = emit_body(program.entry, windows, -1, 0, 0);
+    mut text: = "";
+    for (link: p::Import in borrow program.imports) {
+        text = concat(text, concat("# rb import file=", concat(decimal(link.owner + 1), " byte=")));
+        text = concat(text, concat(decimal(link.at), concat(" alias=", link.alias)));
+        text = concat(text, concat(" target=", decimal(link.target + 1)));
+        text = concat(text, concat(" source=", concat(program.files[link.target], "\n")));
+    }
+    text = concat(text, emit_body(program.entry, windows, -1, 0, 0, 0, ""));
     mut base: = array_len(program.entry.code);
     for (i: i64, header: p::Header in borrow program.headers) {
+        mut origin: = "";
+        if header.source != 0 {
+            origin = concat(" file=", concat(decimal(header.source + 1), concat(" source=", program.files[header.source])));
+        }
         end: = header.name_at + byte_len(header.name);
         text = concat(text, concat("# rb function=", concat(decimal(i), " name-bytes=")));
-        text = concat(text, concat(decimal(header.name_at), concat("..", concat(decimal(end), "\n"))));
-        text = concat(text, emit_body(program.functions[i], windows, i, array_len(header.parameters), base));
+        text = concat(text, concat(decimal(header.name_at), concat("..", concat(decimal(end), concat(origin, "\n")))));
+        text = concat(text, emit_body(program.functions[i], windows, i, array_len(header.parameters), base, header.source, origin));
         base = base + array_len(program.functions[i].code);
     }
     return concat(text, rt::runtime(windows));

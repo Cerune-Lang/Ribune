@@ -27,7 +27,10 @@ pub enum Action {
 
 pub type Instruction { action: Action, start: i64, end: i64 }
 
+pub type Import { owner: i64, target: i64, alias: string, exposed: bool, at: i64 }
+
 pub type Header {
+    source: i64, exposed: bool,
     name: string, name_at: i64, parameters: [Binding], boolean: bool,
     start: i64, body: i64, end: i64
 }
@@ -38,7 +41,7 @@ pub type Body {
 
 pub type Program {
     entry: Body, headers: [Header], functions: [Body],
-    count: i64, error: string, at: i64
+    files: [string], imports: [Import], count: i64, error: string, origin: string, at: i64
 }
 
 pub fn no_code() -> [Instruction] {
@@ -60,9 +63,16 @@ pub fn lookup(borrow bindings: [Binding], name: string) -> i64 {
     return -1;
 }
 
-pub fn function_id(borrow headers: [Header], name: string) -> i64 {
+pub fn import_id(borrow imports: [Import], source: i64, alias: string) -> i64 {
+    for (i: i64, link: Import in borrow imports) {
+        if link.owner == source && link.alias == alias { return i; }
+    }
+    return -1;
+}
+
+pub fn function_id(borrow headers: [Header], source: i64, name: string) -> i64 {
     for (i: i64, header: Header in borrow headers) {
-        if header.name == name { return i; }
+        if header.source == source && header.name == name { return i; }
     }
     return -1;
 }

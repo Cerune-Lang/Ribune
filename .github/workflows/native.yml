@@ -131,6 +131,9 @@ jobs:
           name: instruction-offsets-${{ matrix.triple }}
           path: stage1/bytes-ok.txt
           if-no-files-found: error
+      - run: clang --target=${{ matrix.triple }} stage1/station-native.s -o stage1/station${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/mirror-native.s -o stage1/mirror${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/coast-native.s -o stage1/coast${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/harbour-native.s -o stage1/harbour${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/limits-native.s -o stage1/limits${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/full-native.s -o stage1/full${{ matrix.suffix }}
@@ -138,7 +141,7 @@ jobs:
       - run: clang --target=${{ matrix.triple }} stage1/underflow-native.s -o stage1/underflow${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/locals-native.s -o stage1/locals${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/assign-native.s -o stage1/assign${{ matrix.suffix }}
-      - run: clang --target=${{ matrix.triple }} stage1/layout-native.s -o stage1/layout${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/stack-native.s -o stage1/stack${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/calls-native.s -o stage1/calls${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/divzero-native.s -o stage1/divzero${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/divmin-native.s -o stage1/divmin${{ matrix.suffix }}
@@ -147,7 +150,7 @@ jobs:
       - run: clang --target=${{ matrix.triple }} stage1/decide-native.s -o stage1/decide${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/guarded-native.s -o stage1/guarded${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/classify-native.s -o stage1/classify${{ matrix.suffix }}
-      - run: clang --target=${{ matrix.triple }} stage1/width-native.s -o stage1/width${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/digits-native.s -o stage1/digits${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/steps-native.s -o stage1/steps${{ matrix.suffix }}
       - name: Compare output and failures with Cerune
         run: >-
