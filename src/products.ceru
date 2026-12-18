@@ -1,4 +1,5 @@
 import "lex.ceru" as lex;
+import "tokens.ceru" as tokens;
 import "model.ceru" as m;
 import "modules.ceru" as modules;
 
@@ -36,6 +37,7 @@ pub fn identify(path: modules::Name, source: i64, borrow types: [m::Definition])
     if error == "" {
         if path.source == source && path.name == "bool" { kind = m::BOOL; }
         else if path.source == source && path.name == "string" { kind = m::TEXT; }
+        else if path.source == source && path.name == "u8" { kind = m::BYTE; }
         else if path.source != source || path.name != "i64" {
             kind = m::type_id(borrow types, path.source, path.name);
             if kind < 0 { error = "unknown-type"; }
@@ -75,8 +77,8 @@ fn read_fields(text: string, from: i64, source: i64, exposed: bool,
     mut error: = "";
     while lex::peek(text, pos) != 125 {
         at: = pos;
-        name: = lex::word(text, pos);
-        if !lex::identifier(name) { error = "expected-name"; break; }
+        name: = tokens::word(text, pos);
+        if !tokens::identifier(name) { error = "expected-name"; break; }
         if field(borrow fields, name) >= 0 { error = "duplicate-field"; break; }
         pos = lex::skip(text, pos + byte_len(name));
         if lex::peek(text, pos) != 58 { error = "expected-colon"; break; }
@@ -114,7 +116,7 @@ pub fn choice(text: string, start: i64, path: modules::Name, source: i64, borrow
             return Choice { ..result, at: pos, error: "expected-variant" };
         }
         pos = lex::skip(text, pos + 2);
-        name: = lex::word(text, pos);
+        name: = tokens::word(text, pos);
         id: = tag(borrow variants, name);
         if id < 0 { return Choice { ..result, at: pos, error: "unknown-variant" }; }
         result = Choice { ..result, tag: id };
@@ -143,22 +145,22 @@ pub fn index(borrow files: [modules::File], borrow imports: [m::Import]) -> Inde
         if source != 0 { origin = file.name; }
         while pos < byte_len(text) {
             start: = pos;
-            exposed: = lex::word(text, pos) == "pub";
+            exposed: = tokens::word(text, pos) == "pub";
             if exposed { pos = lex::skip(text, pos + 3); }
-            keyword: = lex::word(text, pos);
+            keyword: = tokens::word(text, pos);
             if keyword != "type" && keyword != "enum" {
-                pos = lex::skip(text, lex::scan(text, pos, false) + 1);
+                pos = lex::skip(text, tokens::scan(text, pos, false) + 1);
                 continue;
             }
             at: = lex::skip(text, pos + 4);
-            name: = lex::word(text, at);
-            if !lex::identifier(name) { return fail("expected-name", origin, at); }
+            name: = tokens::word(text, at);
+            if !tokens::identifier(name) { return fail("expected-name", origin, at); }
             if builtin(name) { return fail("reserved-type", origin, at); }
             if m::import_id(borrow imports, source, name) >= 0 { return fail("alias-conflict", origin, at); }
             if m::type_id(borrow types, source, name) >= 0 { return fail("duplicate-type", origin, at); }
             open: = lex::skip(text, at + byte_len(name));
             if lex::peek(text, open) != 123 { return fail("expected-type-body", origin, open); }
-            end: = lex::scan(text, lex::skip(text, open + 1), true);
+            end: = tokens::scan(text, lex::skip(text, open + 1), true);
             if end == byte_len(text) { return fail("expected-close-brace", origin, end); }
             types = array_append(types, m::Definition { source: source, exposed: exposed,
                 name: name, name_at: at, start: start, end: end, fields: no_fields(), variants: no_variants(), words: 0 });
@@ -175,7 +177,7 @@ pub fn index(borrow files: [modules::File], borrow imports: [m::Import]) -> Inde
         mut pos: = lex::skip(text, open + 1);
         mut keyword: = t.start;
         if t.exposed { keyword = lex::skip(text, keyword + 3); }
-        sum: = lex::word(text, keyword) == "enum";
+        sum: = tokens::word(text, keyword) == "enum";
         mut variants: = no_variants();
         mut fields: = no_fields();
         if sum && pos == t.end { return fail("empty-enum", origin, open); }
@@ -185,8 +187,8 @@ pub fn index(borrow files: [modules::File], borrow imports: [m::Import]) -> Inde
             mut name: = "";
             mut body: = true;
             if sum {
-                name = lex::word(text, pos);
-                if !lex::identifier(name) { return fail("expected-variant", origin, pos); }
+                name = tokens::word(text, pos);
+                if !tokens::identifier(name) { return fail("expected-variant", origin, pos); }
                 if tag(borrow variants, name) >= 0 { return fail("duplicate-variant", origin, pos); }
                 pos = lex::skip(text, pos + byte_len(name));
                 body = lex::peek(text, pos) == 123;

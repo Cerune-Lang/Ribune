@@ -2,6 +2,7 @@ import "ir.ceru" as ir;
 import "patterns.ceru" as patterns;
 import "modules.ceru" as modules;
 import "lex.ceru" as lex;
+import "tokens.ceru" as tokens;
 import "model.ceru" as m;
 import "functions.ceru" as functions;
 import "products.ceru" as products;
@@ -116,7 +117,7 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
                 continue;
             }
             if block.kind == "if" {
-                if lex::word(text, pos) == "else" {
+                if tokens::word(text, pos) == "else" {
                     skip_else: = m::jump(ir::Test::Always {}, ir::Label::Leave {}, block.start, pos, pos + 4);
                     if !array_try_push(code, skip_else) {
                         return fail("instruction-limit", pos);
@@ -127,7 +128,7 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
                     }
                     pos = lex::skip(text, pos + 4);
                     mut kind: = "else";
-                    if lex::word(text, pos) == "if" {
+                    if tokens::word(text, pos) == "if" {
                         kind = "chain";
                     } else {
                         if lex::peek(text, pos) != 123 { return fail("expected-block", pos); }
@@ -171,7 +172,7 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
             continue;
         }
         if returning { return fail("after-return", pos); }
-        keyword: = lex::word(text, pos);
+        keyword: = tokens::word(text, pos);
         if keyword == "match" {
             if depth == 24 { return fail("block-depth", pos); }
             selected: = expr::subject(text, pos, borrow names, borrow headers, source, borrow imports,

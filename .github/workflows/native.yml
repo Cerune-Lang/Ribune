@@ -142,6 +142,8 @@ jobs:
       - run: ${{ matrix.objcopy }} -O binary --only-section=.text stage1/signals-probe.o stage1/signals-probe.bin
       - run: clang --target=${{ matrix.triple }} -c stage1/letters-native.s -o stage1/letters.o
       - run: ${{ matrix.objcopy }} --dump-section=${{ matrix.data }}=stage1/letters.bin stage1/letters.o stage1/letters-copy.o
+      - run: clang --target=${{ matrix.triple }} -c stage1/index-probe.s -o stage1/index-probe.o
+      - run: ${{ matrix.objcopy }} --dump-section=.text=stage1/index-probe.bin stage1/index-probe.o stage1/index-copy.o
       - name: Compare Clang bytes with the Cerune libraries
         run: >-
           ./target/bootstrap/release/cerune${{ matrix.suffix }} project run bytes
@@ -156,6 +158,23 @@ jobs:
           name: string-offsets-${{ matrix.triple }}
           path: stage1/text-ok.txt
           if-no-files-found: error
+      - run: clang --target=${{ matrix.triple }} stage1/bytesample-native.s -o stage1/bytesample${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/bytetrivia-native.s -o stage1/bytetrivia${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/byteat-native.s -o stage1/byteat${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/bytefield-native.s -o stage1/bytefield${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/bytehint-native.s -o stage1/bytehint${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/bytecontext-native.s -o stage1/bytecontext${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/byteorder-native.s -o stage1/byteorder${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/byteempty-native.s -o stage1/byteempty${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/bytelexneg-native.s -o stage1/bytelexneg${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/bytehigh-native.s -o stage1/bytehigh${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/byteconvert-native.s -o stage1/byteconvert${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/bytesmall-native.s -o stage1/bytesmall${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/bytenested-native.s -o stage1/bytenested${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/bytesub-native.s -o stage1/bytesub${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/byteops-native.s -o stage1/byteops${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/bytediv-native.s -o stage1/bytediv${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/bytenegof-native.s -o stage1/bytenegof${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/letters.o -o stage1/letters${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/operators-native.s -o stage1/operators${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/quotes-native.s -o stage1/quotes${{ matrix.suffix }}
