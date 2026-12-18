@@ -110,7 +110,7 @@ pub fn load(entry: string, text: string) -> Graph {
 pub type Name { source: i64, name: string, at: i64, error: string }
 
 // Only the first qualifier can use a private import of the current file.
-pub fn resolve(text: string, start: i64, source: i64, borrow imports: [m::Import]) -> Name {
+pub fn resolve(text: string, start: i64, source: i64, borrow imports: [m::Import], borrow types: [m::Definition]) -> Name {
     mut owner: = source;
     mut at: = start;
     mut name: = lex::word(text, at);
@@ -123,6 +123,8 @@ pub fn resolve(text: string, start: i64, source: i64, borrow imports: [m::Import
         next: = lex::skip(text, at + byte_len(name));
         if lex::peek(text, next) != 58 || lex::peek(text, next + 1) != 58 { break; }
         id: = m::import_id(borrow imports, owner, name);
+        // In coast::Signal::Open the last qualifier names a type.
+        if id < 0 && m::type_id(borrow types, owner, name) >= 0 { break; }
         if id < 0 { error = "unknown-alias"; break; }
         if owner != source && !imports[id].exposed { error = "private-alias"; break; }
         owner = imports[id].target;

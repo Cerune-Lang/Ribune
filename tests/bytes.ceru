@@ -1,10 +1,10 @@
+import "../src/ir.ceru" as ir;
 import "std:env" as env;
 import "std:bytes" as le;
 import "std:option" as opt;
 import "std:fs" as fs;
 import "std:fs::bytes" as binary;
 import "../src/parser.ceru" as frontend;
-import "../src/model.ceru" as m;
 import "../src/x64.ceru" as x64;
 import "pkg:assembler::x64" as isa;
 import "pkg:linker::pc32" as pc32;
@@ -39,18 +39,18 @@ fn relative(borrow code: [u8], field: i64, width: i64, target: i64) -> bool {
     }
 }
 
-fn load(input: m::Operand, register: u8) -> isa::Instruction {
+fn load(input: ir::Operand, register: u8) -> isa::Instruction {
     match input {
-        m::Operand::Literal { value: value } => {
+        ir::Operand::Literal { value: value } => {
             return isa::Instruction::MovAbs64 { value: u64(value), dst: register };
         },
-        m::Operand::Local { slot: slot } => {
+        ir::Operand::Local { slot: slot } => {
             return isa::Instruction::Load64 { base: 4u8, displacement: i32(32 + 8 * slot), dst: register };
         },
     }
 }
 
-fn arithmetic(borrow code: [u8], at: i64, target: i64, input: m::Operand, op: isa::Instruction) -> bool {
+fn arithmetic(borrow code: [u8], at: i64, target: i64, input: ir::Operand, op: isa::Instruction) -> bool {
     next: = instruction(borrow code, at, load(input, 10u8));
     jump: = instruction(borrow code, next, op);
     if jump < 0 || jump + 2 > array_len(code) { return false; }
@@ -67,40 +67,40 @@ fn call_at(borrow code: [u8], at: i64, first: i64, argc: i64, windows: bool) -> 
     for (mut j: = 0; j < argc; j = j + 1) {
         mut reg: = sysv[j];
         if windows { reg = win[j]; }
-        next = instruction(borrow code, next, load(m::Operand::Local { slot: first + j }, reg));
+        next = instruction(borrow code, next, load(ir::Operand::Local { slot: first + j }, reg));
         if next < 0 { return -1; }
     }
     return next;
 }
 
 // Map the source relation independently of the assembly spelling.
-fn condition(relation: m::Relation) -> isa::Condition {
+fn condition(relation: ir::Relation) -> isa::Condition {
     match relation {
-        m::Relation::Equal {} => { return isa::Condition::Equal {}; },
-        m::Relation::NotEqual {} => { return isa::Condition::NotEqual {}; },
-        m::Relation::Less {} => { return isa::Condition::Less {}; },
-        m::Relation::LessEqual {} => { return isa::Condition::LessEqual {}; },
-        m::Relation::Greater {} => { return isa::Condition::Greater {}; },
-        m::Relation::GreaterEqual {} => { return isa::Condition::GreaterEqual {}; },
+        ir::Relation::Equal {} => { return isa::Condition::Equal {}; },
+        ir::Relation::NotEqual {} => { return isa::Condition::NotEqual {}; },
+        ir::Relation::Less {} => { return isa::Condition::Less {}; },
+        ir::Relation::LessEqual {} => { return isa::Condition::LessEqual {}; },
+        ir::Relation::Greater {} => { return isa::Condition::Greater {}; },
+        ir::Relation::GreaterEqual {} => { return isa::Condition::GreaterEqual {}; },
     }
 }
 
-fn set_at(borrow code: [u8], at: i64, input: m::Operand) -> i64 {
+fn set_at(borrow code: [u8], at: i64, input: ir::Operand) -> i64 {
     next: = instruction(borrow code, at, load(input, 10u8));
     return instruction(borrow code, next, isa::Instruction::Cmp64 { src: 10u8, dst: 0u8 });
 }
 
 // Check the branch direction and let Symnexa recompute the displacement.
 // Return the byte to mutate, including for a backward edge.
-fn branch_field(borrow code: [u8], at: i64, target: i64, test: m::Test) -> i64 {
+fn branch_field(borrow code: [u8], at: i64, target: i64, test: ir::Test) -> i64 {
     mut pos: = at;
     mut field: = -1;
     mut width: = 4;
     mut short: u8 = 0;
     match test {
-        m::Test::Always {} => { short = 235; },
-        m::Test::Zero {} => { short = 116; },
-        m::Test::Nonzero {} => { short = 117; },
+        ir::Test::Always {} => { short = 235; },
+        ir::Test::Zero {} => { short = 116; },
+        ir::Test::Nonzero {} => { short = 117; },
     }
     if short == 235 {
         if code[pos] == 235 { width = 1; }
@@ -121,78 +121,78 @@ fn branch_field(borrow code: [u8], at: i64, target: i64, test: m::Test) -> i64 {
     return field;
 }
 
-fn check(op: m::Instruction, borrow code: [u8], at: i64, target: i64, windows: bool) -> bool {
+fn check(op: ir::Instruction, borrow code: [u8], at: i64, target: i64, windows: bool) -> bool {
     if at >= array_len(code) { return false; }
     match op.action {
-        m::Action::Load { input: input } => {
+        ir::Action::Load { input: input } => {
             return target == 0 && instruction(borrow code, at, load(input, 0u8)) >= 0;
         },
-        m::Action::Store { slot: slot } => {
+        ir::Action::Store { slot: slot } => {
             store: = isa::Instruction::Store64 { src: 0u8, base: 4u8, displacement: i32(32 + 8 * slot) };
             return target == 0 && instruction(borrow code, at, store) >= 0;
         },
-        m::Action::Compare { relation: relation, input: input } => {
+        ir::Action::Compare { relation: relation, input: input } => {
             pos: = set_at(borrow code, at, input);
             next: = instruction(borrow code, pos, isa::Instruction::Set8 { condition: condition(relation), dst: 0u8 });
             return target == 0 && instruction(borrow code, next, isa::Instruction::Movzx8To64 { src: 0u8, dst: 0u8 }) >= 0;
         },
-        m::Action::Jump { test: test, label: label, site: site } => {
+        ir::Action::Jump { test: test, label: label, site: site } => {
             return branch_field(borrow code, at, target, test) >= 0;
         },
-        m::Action::Mark { label: label, site: site } => { return at == target; },
-        m::Action::PrintBool {} => {
+        ir::Action::Mark { label: label, site: site } => { return at == target; },
+        ir::Action::PrintBool {} => {
             return code[at] == 232 && relative(borrow code, at + 1, 4, target);
         },
-        m::Action::Multiply { input: input } => { return false; },
-        m::Action::Divide { input: input } => { return false; },
-        m::Action::Return { first: first } => { return false; },
-        m::Action::Call { id: id, first: first, count: argc } => {
+        ir::Action::Multiply { input: input } => { return false; },
+        ir::Action::Divide { input: input } => { return false; },
+        ir::Action::Return { first: first } => { return false; },
+        ir::Action::Call { id: id, first: first, count: argc } => {
             pos: = call_at(borrow code, at, first, argc, windows);
             return pos >= 0 && pos < array_len(code) && code[pos] == 232 && relative(borrow code, pos + 1, 4, target);
         },
-        m::Action::Print {} => {
+        ir::Action::Print {} => {
             return code[at] == 232 && relative(borrow code, at + 1, 4, target);
         },
-        m::Action::Add { input: input } => {
+        ir::Action::Add { input: input } => {
             return arithmetic(borrow code, at, target, input, isa::Instruction::Add64 { src: 10u8, dst: 0u8 });
         },
-        m::Action::Subtract { input: input } => {
+        ir::Action::Subtract { input: input } => {
             return arithmetic(borrow code, at, target, input, isa::Instruction::Sub64 { src: 10u8, dst: 0u8 });
         },
     }
 }
 
 // Called only after check. Flip an immediate, a stack displacement, an opcode or a branch target.
-fn mutation(op: m::Instruction, borrow code: [u8], at: i64, target: i64, windows: bool) -> i64 {
+fn mutation(op: ir::Instruction, borrow code: [u8], at: i64, target: i64, windows: bool) -> i64 {
     match op.action {
-        m::Action::Load { input: input } => {
+        ir::Action::Load { input: input } => {
             match input {
-                m::Operand::Literal { value: value } => { return at + 2; },
-                m::Operand::Local { slot: slot } => { return at + 4; },
+                ir::Operand::Literal { value: value } => { return at + 2; },
+                ir::Operand::Local { slot: slot } => { return at + 4; },
             }
         },
-        m::Action::Store { slot: slot } => { return at + 4; },
-        m::Action::Compare { relation: relation, input: input } => {
+        ir::Action::Store { slot: slot } => { return at + 4; },
+        ir::Action::Compare { relation: relation, input: input } => {
             return set_at(borrow code, at, input) + 1;
         },
-        m::Action::Jump { test: test, label: label, site: site } => {
+        ir::Action::Jump { test: test, label: label, site: site } => {
             return branch_field(borrow code, at, target, test);
         },
-        m::Action::Mark { label: label, site: site } => { return -2; },
-        m::Action::PrintBool {} => { return at + 1; },
-        m::Action::Multiply { input: input } => { return -1; },
-        m::Action::Divide { input: input } => { return -1; },
-        m::Action::Return { first: first } => { return -1; },
-        m::Action::Call { id: id, first: first, count: argc } => {
+        ir::Action::Mark { label: label, site: site } => { return -2; },
+        ir::Action::PrintBool {} => { return at + 1; },
+        ir::Action::Multiply { input: input } => { return -1; },
+        ir::Action::Divide { input: input } => { return -1; },
+        ir::Action::Return { first: first } => { return -1; },
+        ir::Action::Call { id: id, first: first, count: argc } => {
             return call_at(borrow code, at, first, argc, windows) + 1;
         },
-        m::Action::Print {} => { return at + 1; },
-        m::Action::Add { input: input } => {
+        ir::Action::Print {} => { return at + 1; },
+        ir::Action::Add { input: input } => {
             jump: = instruction(borrow code, at, load(input, 10u8)) + 3;
             if code[jump] == 15 { return jump + 2; }
             return jump + 1;
         },
-        m::Action::Subtract { input: input } => {
+        ir::Action::Subtract { input: input } => {
             return instruction(borrow code, at, load(input, 10u8)) + 1;
         },
     }
@@ -262,6 +262,7 @@ fn main() -> void {
     calls: = verify("calls", "calls-probe.bin", 32, 32, windows);
     beacons: = verify("beacons", "beacons-probe.bin", 58, 48, windows);
     gates: = verify("gates", "gates-probe.bin", 63, 63, windows);
-    if gates == "" || harbour == "" || locals == "" || calls == "" || beacons == "" { return; }
-    fs::write_new("bytes-ok.txt", concat(harbour, concat(locals, concat(calls, concat(beacons, gates)))), 8192);
+    signals: = verify("signals", "signals-probe.bin", 72, 64, windows);
+    if signals == "" || gates == "" || harbour == "" || locals == "" || calls == "" || beacons == "" { return; }
+    fs::write_new("bytes-ok.txt", concat(harbour, concat(locals, concat(calls, concat(beacons, concat(gates, signals))))), 8192);
 }

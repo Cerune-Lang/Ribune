@@ -1,3 +1,5 @@
+import "ir.ceru" as ir;
+import "patterns.ceru" as patterns;
 import "modules.ceru" as modules;
 import "lex.ceru" as lex;
 import "model.ceru" as m;
@@ -16,7 +18,7 @@ fn fail(reason: string, at: i64) -> Parsed {
 // in the body. In a for loop the initializer lies between base and scope.
 type Block {
     kind: string, start: i64, base: i64, scope: i64,
-    then_returns: bool, step: [m::Instruction]
+    then_returns: bool, step: [ir::Instruction], selection: patterns::State
 }
 
 fn enclosing_loop(borrow blocks: [Block], depth: i64) -> i64 {
@@ -27,7 +29,7 @@ fn enclosing_loop(borrow blocks: [Block], depth: i64) -> i64 {
 }
 
 fn body(file: modules::File, source: i64, borrow imports: [m::Import],
-        borrow headers: [m::Header], borrow types: [m::Product], id: i64, remaining: i64) -> Parsed {
+        borrow headers: [m::Header], borrow types: [m::Definition], id: i64, remaining: i64) -> Parsed {
     mut code: = m::no_code();
     array_reserve(code, remaining);
     mut names: = m::no_bindings();
@@ -48,7 +50,8 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
     mut product: = 0;
     mut cursor: = 0;
     mut returning: = false;
-    root: = Block { kind: "root", start: pos, base: 0, scope: 0, then_returns: false, step: m::no_code() };
+    root: = Block { kind: "root", start: pos, base: 0, scope: 0, then_returns: false,
+        step: m::no_code(), selection: patterns::begin(0, 0, 0) };
     mut blocks: = array_repeat::<Block>(root, 25);
     mut depth: = 0;
     mut close_chain: = false;
@@ -67,19 +70,58 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
             continue;
         }
         start: = pos;
+        if blocks[depth].kind == "match" {
+            block: = blocks[depth];
+            if lex::peek(text, pos) == 125 {
+                if !patterns::complete(borrow block.selection.covered) { return fail("missing-variant", pos); }
+                join: = m::mark(ir::Label::Leave {}, block.start, pos);
+                if !array_try_push(code, join) {
+                    return fail("instruction-limit", pos);
+                }
+                returning = block.then_returns;
+                depth = depth - 1;
+                pos = lex::skip(text, pos + 1);
+                continue;
+            }
+            branch: = expr::arm(text, pos, block.selection, borrow names, borrow headers, source,
+                borrow imports, borrow types, free, 0);
+            if branch.error != "" { return fail(branch.error, branch.at); }
+            if lex::peek(text, branch.at) != 123 { return fail("expected-block", branch.at); }
+            for (inst: ir::Instruction in borrow branch.code) {
+                if !array_try_push(code, inst) { return fail("instruction-limit", inst.start); }
+            }
+            names = branch.names;
+            for (mut j: = block.base; j < array_len(names); j = j + 1) {
+                declared = array_append(declared, names[j]);
+            }
+            if slots < branch.slots { slots = branch.slots; }
+            blocks[depth] = Block { ..block, kind: "arm", selection: branch.state };
+            returning = false;
+            pos = lex::skip(text, branch.at + 1);
+            continue;
+        }
         if lex::peek(text, pos) == 125 || close_chain {
             if depth == 0 { return fail("unexpected-close-brace", pos); }
             block: = blocks[depth];
             names = array_copy_range(names, 0, block.base);
             if !close_chain { pos = lex::skip(text, pos + 1); }
             close_chain = false;
+            if block.kind == "arm" {
+                for (inst: ir::Instruction in patterns::finish(block.start, block.selection.arm, start + 1)) {
+                    if !array_try_push(code, inst) { return fail("instruction-limit", inst.start); }
+                }
+                if lex::peek(text, pos) == 44 { pos = lex::skip(text, pos + 1); }
+                else if lex::peek(text, pos) != 125 { return fail("expected-comma", pos); }
+                blocks[depth] = Block { ..block, kind: "match", then_returns: block.then_returns && returning };
+                continue;
+            }
             if block.kind == "if" {
                 if lex::word(text, pos) == "else" {
-                    skip_else: = m::jump(m::Test::Always {}, m::Label::Leave {}, block.start, pos, pos + 4);
+                    skip_else: = m::jump(ir::Test::Always {}, ir::Label::Leave {}, block.start, pos, pos + 4);
                     if !array_try_push(code, skip_else) {
                         return fail("instruction-limit", pos);
                     }
-                    alternate: = m::mark(m::Label::Otherwise {}, block.start, pos);
+                    alternate: = m::mark(ir::Label::Otherwise {}, block.start, pos);
                     if !array_try_push(code, alternate) {
                         return fail("instruction-limit", pos);
                     }
@@ -91,12 +133,12 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
                         if lex::peek(text, pos) != 123 { return fail("expected-block", pos); }
                         pos = lex::skip(text, pos + 1);
                     }
-                    blocks[depth] = Block { kind: kind, start: block.start, base: block.base,
-                        scope: block.base, then_returns: returning, step: m::no_code() };
+                    blocks[depth] = Block { ..root, kind: kind, start: block.start, base: block.base,
+                        scope: block.base, then_returns: returning };
                     returning = false;
                     continue;
                 }
-                otherwise: = m::mark(m::Label::Otherwise {}, block.start, start);
+                otherwise: = m::mark(ir::Label::Otherwise {}, block.start, start);
                 if !array_try_push(code, otherwise) {
                     return fail("instruction-limit", start);
                 }
@@ -104,20 +146,20 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
             } else {
                 if block.kind == "for" || block.kind == "while" {
                     if block.kind == "for" {
-                        step_label: = m::mark(m::Label::Step {}, block.start, block.step[0].start);
+                        step_label: = m::mark(ir::Label::Step {}, block.start, block.step[0].start);
                         if !array_try_push(code, step_label) {
                             return fail("instruction-limit", start);
                         }
-                        for (op: m::Instruction in borrow block.step) {
+                        for (op: ir::Instruction in borrow block.step) {
                             if !array_try_push(code, op) { return fail("instruction-limit", op.start); }
                         }
                     }
-                    repeat: = m::jump(m::Test::Always {}, m::Label::Head {}, block.start, start, start + 1);
+                    repeat: = m::jump(ir::Test::Always {}, ir::Label::Head {}, block.start, start, start + 1);
                     if !array_try_push(code, repeat) {
                         return fail("instruction-limit", start);
                     }
                 }
-                after: = m::mark(m::Label::Leave {}, block.start, start);
+                after: = m::mark(ir::Label::Leave {}, block.start, start);
                 if !array_try_push(code, after) {
                     return fail("instruction-limit", start);
                 }
@@ -130,17 +172,34 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
         }
         if returning { return fail("after-return", pos); }
         keyword: = lex::word(text, pos);
+        if keyword == "match" {
+            if depth == 24 { return fail("block-depth", pos); }
+            selected: = expr::subject(text, pos, borrow names, borrow headers, source, borrow imports,
+                borrow types, free, 0);
+            if selected.error != "" { return fail(selected.error, selected.at); }
+            for (inst: ir::Instruction in borrow selected.code) {
+                if !array_try_push(code, inst) { return fail("instruction-limit", inst.start); }
+            }
+            state: = patterns::begin(selected.kind, free, array_len(types[selected.kind].variants));
+            free = free + types[selected.kind].words;
+            if slots < selected.slots { slots = selected.slots; }
+            depth = depth + 1;
+            blocks[depth] = Block { ..root, kind: keyword, start: pos, base: array_len(names),
+                scope: array_len(names), then_returns: true, selection: state };
+            pos = selected.at;
+            continue;
+        }
         if keyword == "break" || keyword == "continue" {
             target: = enclosing_loop(borrow blocks, depth);
             if target == 0 { return fail("outside-loop", pos); }
             pos = lex::skip(text, pos + byte_len(keyword));
             if lex::peek(text, pos) != 59 { return fail("expected-semicolon", pos); }
-            mut label: = m::Label::Leave {};
+            mut label: = ir::Label::Leave {};
             if keyword == "continue" {
-                label = m::Label::Head {};
-                if blocks[target].kind == "for" { label = m::Label::Step {}; }
+                label = ir::Label::Head {};
+                if blocks[target].kind == "for" { label = ir::Label::Step {}; }
             }
-            transfer: = m::jump(m::Test::Always {}, label, blocks[target].start, start, pos + 1);
+            transfer: = m::jump(ir::Test::Always {}, label, blocks[target].start, start, pos + 1);
             if !array_try_push(code, transfer) {
                 return fail("instruction-limit", start);
             }
@@ -156,7 +215,7 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
                 init: = statement::parse(text, lex::skip(text, pos + 1), borrow names, borrow headers, source, borrow imports, borrow types,
                     id, base, free, true, false);
                 if init.error != "" { return fail(init.error, init.at); }
-                for (op: m::Instruction in borrow init.code) {
+                for (op: ir::Instruction in borrow init.code) {
                     if !array_try_push(code, op) { return fail("instruction-limit", op.start); }
                 }
                 if init.declare {
@@ -167,20 +226,20 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
                 if slots < init.slots { slots = init.slots; }
                 pos = init.at;
             }
-            mut exit: = m::Label::Otherwise {};
+            mut exit: = ir::Label::Otherwise {};
             if keyword != "if" {
-                head: = m::mark(m::Label::Head {}, start, pos);
+                head: = m::mark(ir::Label::Head {}, start, pos);
                 if !array_try_push(code, head) { return fail("instruction-limit", pos); }
-                exit = m::Label::Leave {};
+                exit = ir::Label::Leave {};
             }
             condition: = expr::parse(text, pos, borrow names, borrow headers, source, borrow imports, borrow types, 1, free, 0, keyword == "for");
             if condition.error != "" { return fail(condition.error, condition.at); }
             if condition.kind != m::BOOL { return fail("expected-bool", pos); }
             if slots < condition.slots { slots = condition.slots; }
-            for (op: m::Instruction in borrow condition.code) {
+            for (op: ir::Instruction in borrow condition.code) {
                 if !array_try_push(code, op) { return fail("instruction-limit", op.start); }
             }
-            skip_body: = m::jump(m::Test::Zero {}, exit, start, pos, condition.at);
+            skip_body: = m::jump(ir::Test::Zero {}, exit, start, pos, condition.at);
             if !array_try_push(code, skip_body) {
                 return fail("instruction-limit", pos);
             }
@@ -197,15 +256,14 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
             }
             if lex::peek(text, pos) != 123 { return fail("expected-block", pos); }
             depth = depth + 1;
-            blocks[depth] = Block { kind: keyword, start: start, base: base, scope: array_len(names),
-                then_returns: false, step: step };
+            blocks[depth] = Block { ..root, kind: keyword, start: start, base: base, scope: array_len(names), step: step };
             pos = lex::skip(text, pos + 1);
             continue;
         }
         stmt: = statement::parse(text, pos, borrow names, borrow headers, source, borrow imports, borrow types,
             id, blocks[depth].scope, free, false, false);
         if stmt.error != "" { return fail(stmt.error, stmt.at); }
-        for (op: m::Instruction in borrow stmt.code) {
+        for (op: ir::Instruction in borrow stmt.code) {
             if !array_try_push(code, op) { return fail("instruction-limit", op.start); }
         }
         if stmt.declare {
@@ -225,7 +283,7 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
 }
 
 fn reject(reason: string, origin: string, at: i64) -> m::Program {
-    return m::Program { entry: m::empty_body(), products: products::empty(), headers: functions::empty(), files: array_repeat::<string>("", 0),
+    return m::Program { entry: m::empty_body(), types: products::empty(), headers: functions::empty(), files: array_repeat::<string>("", 0),
         imports: modules::no_imports(), functions: array_repeat::<m::Body>(m::empty_body(), 0),
         count: 0, error: reason, origin: origin, at: at };
 }
@@ -267,6 +325,6 @@ pub fn parse_file(name: string, text: string) -> m::Program {
     if count == 0 { return reject("expected-statement", "", entry.at); }
     cycle: = functions::cycle(borrow bodies);
     if cycle.header >= 0 { return reject("recursive-call", files[headers[cycle.header].source], cycle.at); }
-    return m::Program { entry: entry.value, products: index.types, headers: headers, functions: bodies, files: files,
+    return m::Program { entry: entry.value, types: index.types, headers: headers, functions: bodies, files: files,
         imports: graph.imports, count: count, error: "", origin: "", at: entry.at };
 }

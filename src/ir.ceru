@@ -1,0 +1,46 @@
+pub enum Operand {
+    Literal { value: i64 },
+    Local { slot: i64 }
+}
+
+pub enum Label { Head, Step, Leave, Otherwise, Short }
+pub enum Test { Always, Zero, Nonzero }
+pub enum Relation { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual }
+
+pub enum Action {
+    Load { input: Operand },
+    Add { input: Operand },
+    Subtract { input: Operand },
+    Multiply { input: Operand },
+    Divide { input: Operand },
+    Store { slot: i64 },
+    Call { id: i64, first: i64, count: i64 },
+    Compare { relation: Relation, input: Operand },
+    Jump { test: Test, label: Label, site: i64 },
+    Mark { label: Label, site: i64 },
+    PrintBool,
+    Return { first: i64 },
+    Print
+}
+
+pub type Instruction { action: Action, start: i64, end: i64 }
+
+// The call graph follows only Call instructions. All other actions return -1.
+pub fn callee(action: Action) -> i64 {
+    match action {
+        Action::Load { input: _ } => {},
+        Action::Add { input: _ } => {},
+        Action::Subtract { input: _ } => {},
+        Action::Multiply { input: _ } => {},
+        Action::Divide { input: _ } => {},
+        Action::Store { slot: _ } => {},
+        Action::Call { id: id, first: _, count: _ } => { return id; },
+        Action::Return { first: _ } => {},
+        Action::Compare { relation: _, input: _ } => {},
+        Action::Jump { test: _, label: _, site: _ } => {},
+        Action::Mark { label: _, site: _ } => {},
+        Action::PrintBool {} => {},
+        Action::Print {} => {},
+    }
+    return 0 - 1;
+}

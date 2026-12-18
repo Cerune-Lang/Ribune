@@ -1,46 +1,31 @@
-// A nonnegative kind indexes Program.products. Two aliases for the
+import "ir.ceru" as ir;
+
+// A nonnegative kind indexes Program.types. Two aliases for the
 // same definition resolve to the same index, even through a re-export.
 pub const INT: i64 = -1;
 pub const BOOL: i64 = -2;
 pub type Field { name: string, at: i64, type_at: i64, kind: i64, offset: i64 }
-pub type Product {
+// A variant owns fields[first .. limit] in declaration order. All
+// variants start their payload one word after the tag.
+pub type Variant { name: string, at: i64, first: i64, limit: i64 }
+pub type Definition {
     source: i64, exposed: bool, name: string, name_at: i64,
-    start: i64, end: i64, fields: [Field], words: i64
+    start: i64, end: i64, fields: [Field], variants: [Variant], words: i64
 }
 
-pub fn words(borrow products: [Product], kind: i64) -> i64 {
+pub fn type_id(borrow types: [Definition], source: i64, name: string) -> i64 {
+    for (i: i64, t: Definition in borrow types) {
+        if t.source == source && t.name == name { return i; }
+    }
+    return -1;
+}
+
+pub fn words(borrow types: [Definition], kind: i64) -> i64 {
     if kind < 0 { return 1; }
-    return products[kind].words;
+    return types[kind].words;
 }
 
 pub type Binding { name: string, mutable: bool, start: i64, slot: i64, kind: i64 }
-
-pub enum Operand {
-    Literal { value: i64 },
-    Local { slot: i64 }
-}
-
-pub enum Label { Head, Step, Leave, Otherwise, Short }
-pub enum Test { Always, Zero, Nonzero }
-pub enum Relation { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual }
-
-pub enum Action {
-    Load { input: Operand },
-    Add { input: Operand },
-    Subtract { input: Operand },
-    Multiply { input: Operand },
-    Divide { input: Operand },
-    Store { slot: i64 },
-    Call { id: i64, first: i64, count: i64 },
-    Compare { relation: Relation, input: Operand },
-    Jump { test: Test, label: Label, site: i64 },
-    Mark { label: Label, site: i64 },
-    PrintBool,
-    Return { first: i64 },
-    Print
-}
-
-pub type Instruction { action: Action, start: i64, end: i64 }
 
 pub type Import { owner: i64, target: i64, alias: string, exposed: bool, at: i64 }
 
@@ -51,16 +36,16 @@ pub type Header {
 }
 
 pub type Body {
-    code: [Instruction], bindings: [Binding], slots: i64
+    code: [ir::Instruction], bindings: [Binding], slots: i64
 }
 
 pub type Program {
-    entry: Body, products: [Product], headers: [Header], functions: [Body],
+    entry: Body, types: [Definition], headers: [Header], functions: [Body],
     files: [string], imports: [Import], count: i64, error: string, origin: string, at: i64
 }
 
-pub fn no_code() -> [Instruction] {
-    return array_repeat::<Instruction>(Instruction { action: Action::Print {}, start: 0, end: 0 }, 0);
+pub fn no_code() -> [ir::Instruction] {
+    return array_repeat::<ir::Instruction>(ir::Instruction { action: ir::Action::Print {}, start: 0, end: 0 }, 0);
 }
 
 pub fn no_bindings() -> [Binding] {
@@ -94,10 +79,10 @@ pub fn function_id(borrow headers: [Header], source: i64, name: string) -> i64 {
 
 // Compiler-generated labels are unique by role and the UTF-8 position of
 // the source keyword or operator. A break can refer to its enclosing loop.
-pub fn mark(label: Label, site: i64, at: i64) -> Instruction {
-    return Instruction { action: Action::Mark { label: label, site: site }, start: at, end: at };
+pub fn mark(label: ir::Label, site: i64, at: i64) -> ir::Instruction {
+    return ir::Instruction { action: ir::Action::Mark { label: label, site: site }, start: at, end: at };
 }
 
-pub fn jump(test: Test, label: Label, site: i64, start: i64, end: i64) -> Instruction {
-    return Instruction { action: Action::Jump { test: test, label: label, site: site }, start: start, end: end };
+pub fn jump(test: ir::Test, label: ir::Label, site: i64, start: i64, end: i64) -> ir::Instruction {
+    return ir::Instruction { action: ir::Action::Jump { test: test, label: label, site: site }, start: start, end: end };
 }

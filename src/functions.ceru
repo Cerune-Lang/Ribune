@@ -1,3 +1,4 @@
+import "ir.ceru" as ir;
 import "products.ceru" as products;
 import "lex.ceru" as lex;
 import "model.ceru" as m;
@@ -15,7 +16,7 @@ fn fail(reason: string, at: i64) -> Index {
 
 // Collect signatures first so calls may precede the definition.
 pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import],
-        borrow types: [m::Product]) -> Index {
+        borrow types: [m::Definition]) -> Index {
     mut headers: = empty();
     mut pos: = from;
     while pos < byte_len(text) {
@@ -26,11 +27,11 @@ pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import],
             pos = lex::skip(text, pos + 3);
             keyword = lex::word(text, pos);
             if keyword == "import" { return fail("late-import", pos); }
-            if keyword != "fn" && keyword != "type" { return fail("expected-function", pos); }
+            if keyword != "fn" && keyword != "type" && keyword != "enum" { return fail("expected-function", pos); }
         }
         if keyword != "fn" {
             if keyword == "import" { return fail("late-import", pos); }
-            if source != 0 && keyword != "type" { return fail("module-statement", pos); }
+            if source != 0 && keyword != "type" && keyword != "enum" { return fail("module-statement", pos); }
             pos = lex::skip(text, lex::scan(text, pos, false) + 1);
             continue;
         }
@@ -90,24 +91,6 @@ pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import],
     return Index { headers: headers, error: "", at: pos };
 }
 
-fn callee(action: m::Action) -> i64 {
-    match action {
-        m::Action::Load { input: input } => { return -1; },
-        m::Action::Add { input: input } => { return -1; },
-        m::Action::Subtract { input: input } => { return -1; },
-        m::Action::Multiply { input: input } => { return -1; },
-        m::Action::Divide { input: input } => { return -1; },
-        m::Action::Store { slot: slot } => { return -1; },
-        m::Action::Call { id: id, first: first, count: argc } => { return id; },
-        m::Action::Return { first: first } => { return -1; },
-        m::Action::Compare { relation: relation, input: input } => { return -1; },
-        m::Action::Jump { test: test, label: label, site: site } => { return -1; },
-        m::Action::Mark { label: label, site: site } => { return -1; },
-        m::Action::PrintBool {} => { return -1; },
-        m::Action::Print {} => { return -1; },
-    }
-}
-
 // Until calls have a depth guard, reject even conditional cycles. Inspect
 // all call sites, including unused functions and short-circuited operands.
 pub type Cycle { header: i64, at: i64 }
@@ -134,7 +117,7 @@ pub fn cycle(borrow functions: [m::Body]) -> Cycle {
             }
             next[id] = pos + 1;
             op: = functions[id].code[pos];
-            dest: = callee(op.action);
+            dest: = ir::callee(op.action);
             if dest < 0 { continue; }
             if visiting[dest] { return Cycle { header: id, at: op.start }; }
             if !done[dest] {

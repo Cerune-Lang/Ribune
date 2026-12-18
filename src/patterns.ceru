@@ -1,0 +1,87 @@
+import "ir.ceru" as ir;
+import "model.ceru" as m;
+import "lex.ceru" as lex;
+import "modules.ceru" as modules;
+import "products.ceru" as products;
+
+// slot holds the tag of the saved value. Only unguarded arms close a case.
+pub type State { kind: i64, slot: i64, arm: i64, covered: [bool] }
+
+pub fn begin(kind: i64, slot: i64, count: i64) -> State {
+    return State { kind: kind, slot: slot, arm: 0, covered: array_repeat::<bool>(false, count) };
+}
+
+pub fn complete(borrow covered: [bool]) -> bool {
+    for (present: bool in borrow covered) {
+        if !present { return false; }
+    }
+    return true;
+}
+
+pub type Arm {
+    state: State, names: [m::Binding], code: [ir::Instruction],
+    slots: i64, at: i64, error: string
+}
+
+pub fn fail(reason: string, at: i64) -> Arm {
+    return Arm { state: begin(0, 0, 0), names: m::no_bindings(), code: m::no_code(),
+        slots: 0, at: at, error: reason };
+}
+
+// Each binding reads the captured payload directly. The original variable
+// may be reassigned in the body without changing any of these slots.
+pub fn read(text: string, start: i64, state: State, borrow bindings: [m::Binding],
+        source: i64, borrow imports: [m::Import], borrow types: [m::Definition]) -> Arm {
+    path: = modules::resolve(text, start, source, borrow imports, borrow types);
+    choice: = products::choice(text, start, path, source, borrow types);
+    if choice.error != "" { return fail(choice.error, choice.at); }
+    if choice.kind != state.kind { return fail("pattern-type", start); }
+    if state.covered[choice.tag] { return fail("covered-variant", start); }
+    fields: = products::members(types[state.kind], choice.tag);
+    mut names: = array_copy(bindings);
+    mut seen: = array_repeat::<bool>(false, array_len(fields));
+    mut pos: = lex::skip(text, choice.at + 1);
+    while lex::peek(text, pos) != 125 {
+        field: = lex::word(text, pos);
+        if !lex::identifier(field) { return fail("expected-field", pos); }
+        id: = products::field(borrow fields, field);
+        if id < 0 { return fail("unknown-field", pos); }
+        if seen[id] { return fail("duplicate-field", pos); }
+        seen[id] = true;
+        pos = lex::skip(text, pos + byte_len(field));
+        if lex::peek(text, pos) != 58 { return fail("expected-colon", pos); }
+        pos = lex::skip(text, pos + 1);
+        name: = lex::word(text, pos);
+        if !lex::identifier(name) { return fail("expected-name", pos); }
+        if name != "_" {
+            if m::lookup(borrow names, name) >= array_len(bindings) { return fail("duplicate-binding", pos); }
+            if m::import_id(borrow imports, source, name) >= 0 { return fail("alias-conflict", pos); }
+            f: = fields[id];
+            names = array_append(names, m::Binding { name: name, mutable: false, start: pos,
+                slot: state.slot + f.offset, kind: f.kind });
+        }
+        pos = lex::skip(text, pos + byte_len(name));
+        if lex::peek(text, pos) == 125 { break; }
+        if lex::peek(text, pos) != 44 { return fail("expected-comma", pos); }
+        pos = lex::skip(text, pos + 1);
+    }
+    if !complete(borrow seen) { return fail("missing-field", start); }
+    end: = pos + 1;
+    pos = lex::skip(text, end);
+    mut covered: = state.covered;
+    if lex::word(text, pos) != "if" { covered[choice.tag] = true; }
+    local: = ir::Operand::Local { slot: state.slot };
+    value: = ir::Operand::Literal { value: choice.tag };
+    compare: = ir::Action::Compare { relation: ir::Relation::Equal {}, input: value };
+    mut code: = m::no_code();
+    code = array_append(code, ir::Instruction { action: ir::Action::Load { input: local }, start: start, end: end });
+    code = array_append(code, ir::Instruction { action: compare, start: start, end: end });
+    code = array_append(code, m::jump(ir::Test::Zero {}, ir::Label::Otherwise {}, start, start, end));
+    return Arm { state: State { ..state, arm: start, covered: covered },
+        names: names, code: code, slots: 0, at: pos, error: "" };
+}
+
+pub fn finish(start: i64, arm: i64, end: i64) -> [ir::Instruction; 2] {
+    return [m::jump(ir::Test::Always {}, ir::Label::Leave {}, start, arm, end),
+        m::mark(ir::Label::Otherwise {}, arm, end)];
+}

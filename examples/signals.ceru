@@ -1,0 +1,20 @@
+// Acknowledge the alarm before printing the reading that triggered it.
+enum Signal {
+    Dark,
+    Light { level: i64, red: bool },
+}
+
+mut lamp: = Signal::Light { red: true, level: 7 };
+match lamp {
+    Signal::Light { level: n, red: alarm } if alarm && n > 5 => {
+        lamp = Signal::Dark {};
+        print(n);
+    },
+    Signal::Light { level: n, red: _ } => { print(n + 1); },
+    Signal::Dark {} => { print(0); },
+}
+
+print(match lamp {
+    Signal::Dark {} => false,
+    Signal::Light { level: _, red: lit } => lit,
+});
