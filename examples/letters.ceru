@@ -1,0 +1,21 @@
+// Keep the old value when the name is reassigned.
+type Letter { text: string }
+enum Mail { Empty, Full { item: Letter } }
+
+fn deliver(message: Mail) -> string {
+    return match message {
+        Mail::Empty {} => "",
+        Mail::Full { item: letter } => letter.text,
+    };
+}
+
+mut subject: string = "港\0A\r\n";
+saved: = Mail::Full { item: Letter { text: subject } };
+subject = "朝";
+print(subject);
+print(deliver(saved));
+print(byte_len(deliver(saved)));
+print(deliver(saved) == "\u{6E2F}\0A\r\n");
+print(deliver(saved) != "港\0B\r\n");
+print(deliver(Mail::Empty {}));
+print("é" == "e\u{301}");

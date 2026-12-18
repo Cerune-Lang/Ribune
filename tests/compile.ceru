@@ -55,6 +55,10 @@ fn probe(file: string, source: string, native: string) -> void {
             ir::Action::Jump { test: branch, label: role, site: site } => { target = x64::destination(role, site); },
             ir::Action::Mark { label: role, site: site } => { target = x64::destination(role, site); },
             ir::Action::Compare { relation: relation, input: input } => {},
+            ir::Action::Text { value: _ } => { return; },
+            ir::Action::ByteLen {} => { return; },
+            ir::Action::TextEqual { input: _, invert: _ } => { return; },
+            ir::Action::PrintText {} => { return; },
             ir::Action::PrintBool {} => { target = "rb_print_bool"; },
             ir::Action::Print {} => { target = "rb_print"; },
         }
@@ -143,6 +147,7 @@ fn check_input(input: [u8], expected: string) -> bool {
             print("unexpected --check result");
             print(tool);
             print(array_len(input));
+            print(result.exit);
             print(result.out);
             print(result.err);
             return false;
@@ -308,12 +313,25 @@ fn enum_cases() -> bool {
         return false;
     }
 
+    // A guard keeps an extra call active at every level. Parsing the guard
+    // must reach the source limit before the host stack is exhausted.
+    mut guard: = "true";
+    for (mut i: = 1; i <= 25; i = i + 1) {
+        guard = concat("match x{E::A{} if ", concat(guard, "=>true,E::A{}=>false}"));
+        if i == 15 || i >= 24 {
+            input: = str::to_bytes(concat(prefix, concat(guard, ");")));
+            if i == 15 && !check_input(input, "ribune-v1 checked instructions=244\n") { return false; }
+            if i == 24 && !check_input(input, "ribune-v1 error instruction-limit byte=796\n") { return false; }
+            if i == 25 && !check_input(input, "ribune-v1 error expression-depth byte=463\n") { return false; }
+        }
+    }
+
     // Recompile the instruction definitions and the compiler's own call classifier.
     library: = source("src", "ir.ceru");
     if library == "" { return false; }
     fs::write_new("ir.ceru", library, 4095);
     if !check("signals", source("examples", "signals.ceru"), "72", "") { return false; }
-    if !check("classifier", "import \"ir.ceru\" as ir;\nprint(ir::callee(ir::Action::Call { id: 7, first: 1, count: 0 }));\nprint(ir::callee(ir::Action::Load { input: ir::Operand::Local { slot: 2 } }));\nprint(ir::callee(ir::Action::Print {}));\n", "111", "") { return false; }
+    if !check("classifier", "import \"ir.ceru\" as ir;\nprint(ir::callee(ir::Action::Call { id: 7, first: 1, count: 0 }));\nprint(ir::callee(ir::Action::Load { input: ir::Operand::Local { slot: 2 } }));\nprint(ir::callee(ir::Action::Print {}));\n", "131", "") { return false; }
     if !check("guardorder", "enum E{A,B{n:i64}} fn read()->E{print(1);return E::B{n:3};}fn log(n:i64)->bool{print(n);return false;}fn level(e:E)->i64{match e{E::A{}=>{return 0;},E::B{n:v}=>{return v;}}}type P{x:i64,y:i64} p:=match read(){E::A{} if log(2)=>P{x:0,y:0},E::B{n:v} if log(v)=>P{x:1,y:0},E::A{}=>P{x:0,y:1},E::B{n:v}=>P{x:v+1,y:v}};print(p.x);print(level(E::B{n:p.y}));", "101", "") { return false; }
     if !check("stopmatch", "enum E{A,B{n:i64}} x:=E::B{n:0};print(9);match x{E::A{}=>{print(8);},E::B{n:v} if 1/v==0=>{print(7);},E::B{n:_}=>{print(6);}}print(5);", "38", "") { return false; }
     if !check("loopmatch", "enum E{A,B{n:i64}} mut x:=E::A{};for(mut i:=0;i<3;i=i+1){match x{E::A{}=>{x=E::B{n:i+2};continue;},E::B{n:v}=>{match x{E::A{}=>{},E::B{n:w}=>{print(v+w);}}break;}}print(9);}print(5);", "64", "") { return false; }
@@ -341,7 +359,34 @@ fn enum_cases() -> bool {
     return true;
 }
 
+fn string_cases() -> bool {
+    // Use the exact module that chooses the operators in this compiler.
+    library: = source("src", "operator.ceru");
+    if library == "" { return false; }
+    fs::write_new("operator.ceru", library, 4095);
+    if !check("letters", source("examples", "letters.ceru"), "78", "") { return false; }
+    if !check("operators", "import \"operator.ceru\" as op;\nprint(op::spelling(60,61));\nprint(op::precedence(op::spelling(60,61)));\nprint(op::precedence(\"+\"));\nprint(op::precedence(\"&&\"));\nprint(op::precedence(\"\"));\n", "214", "") { return false; }
+    if !check("quotes", "fn read(n:i64,s:string)->string{print(n);return s;}print(read(1,\"\\\";/*}//\\\\\")==read(2,\"\\\";/*}//\\\\\"));print(false && read(3,\"x\")==\"\");print(read(4,\"a\")!=\"aa\");print(byte_len(read(5,\"\\u{0}\\u{7f}\\u{80}\\u{7ff}\\u{800}\\u{ffff}\\u{10000}\\u{10ffff}\")));print(\"\\n.globl injected_label\\ninjected_label:\\t#\");", "53", "") { return false; }
+    if !check("strstop", "fn next(s:string,n:i64)->string{print(s);print(8/n);return s;}print(next(\"港\",0)==\"港\");print(999);", "20", "") { return false; }
+    if !check("badslash", "print(\"港\\q\");", "", "invalid-string-escape byte=10") { return false; }
+    if !check("badscalar", "print(\"\\u{d800}\");", "", "invalid-string-escape byte=7") { return false; }
+    if !check("toolarge", "print(\"\\u{110000}\");", "", "invalid-string-escape byte=7") { return false; }
+    if !check("manyhex", "print(\"\\u{0000000}\");", "", "invalid-string-escape byte=7") { return false; }
+    if !check("nohex", "print(\"\\u{}\");", "", "invalid-string-escape byte=7") { return false; }
+    if !check("unclosed", "print(\"/*);", "", "unterminated-string byte=6") { return false; }
+    if !check("linebreak", "print(\"ab\nc\");", "", "string-line-break byte=9") { return false; }
+    if !check("lengthkind", "print(byte_len(42));", "", "expected-string byte=15") { return false; }
+    if !check("lengthargs", "print(byte_len(\"a\", \"b\"));", "", "argument-count byte=20") { return false; }
+    if !check("lengthname", "fn byte_len(x:i64)->i64{return x;}print(1);", "", "reserved-function byte=3") { return false; }
+    if !check("orderstr", "print(\"aa\" < \"ab\");", "", "expected-i64 byte=11") { return false; }
+    if !check("addstr", "print(\"a\"+\"b\");", "", "expected-i64 byte=9") { return false; }
+    if !check("mixedstr", "print(\"a\"==1);", "", "operand-type byte=9") { return false; }
+    if !check("badtext", "x: string = true;", "", "binding-type byte=12") { return false; }
+    return true;
+}
+
 fn main() -> void {
+    if !string_cases() { return; }
     if !enum_cases() { return; }
     if !check_limits() || !product_limits() || !module_cases() || !product_cases() { return; }
     if !check("harbour", "// 灯台から見える船の数\nprint(15 + 5 - 3);\nprint(9 - 12);\n", "7", "") { return; }

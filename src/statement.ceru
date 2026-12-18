@@ -101,6 +101,7 @@ pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
         mut last: ir::Action = ir::Action::Print {};
         if returning { last = ir::Action::Return { first: part.first }; }
         else if part.kind == m::BOOL { last = ir::Action::PrintBool {}; }
+        else if part.kind == m::TEXT { last = ir::Action::PrintText {}; }
         code = array_append(part.code, ir::Instruction { action: last, start: statement, end: end });
     } else {
         words: = m::words(borrow types, part.kind);

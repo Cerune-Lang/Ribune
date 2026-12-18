@@ -35,6 +35,7 @@ pub fn identify(path: modules::Name, source: i64, borrow types: [m::Definition])
     mut kind: = m::INT;
     if error == "" {
         if path.source == source && path.name == "bool" { kind = m::BOOL; }
+        else if path.source == source && path.name == "string" { kind = m::TEXT; }
         else if path.source != source || path.name != "i64" {
             kind = m::type_id(borrow types, path.source, path.name);
             if kind < 0 { error = "unknown-type"; }

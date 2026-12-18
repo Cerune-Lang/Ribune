@@ -56,8 +56,8 @@ pub fn load(entry: string, text: string) -> Graph {
         owner: = stack[depth];
         file: = files[owner];
         if file.body == 0 {
-            open: = lex::unclosed_comment(file.text);
-            if open >= 0 { return fail("unterminated-block-comment", owner, file.name, open); }
+            issue: = lex::inspect(file.text);
+            if issue.error != "" { return fail(issue.error, owner, file.name, issue.at); }
         }
         at: = lex::skip(file.text, file.body);
         mut pos: = at;
