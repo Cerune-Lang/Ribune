@@ -2,17 +2,21 @@ import "lex.ceru" as lex;
 import "model.ceru" as m;
 import "modules.ceru" as modules;
 
-pub type Index { types: [m::Product], error: string, origin: string, at: i64 }
+pub type Index { types: [m::Definition], error: string, origin: string, at: i64 }
 pub type Reference { kind: i64, at: i64, error: string }
 
 fn no_fields() -> [m::Field] {
     return array_repeat::<m::Field>(m::Field { name: "", at: 0, type_at: 0, kind: m::INT, offset: 0 }, 0);
 }
 
-pub fn empty() -> [m::Product] {
-    t: = m::Product { source: 0, exposed: false, name: "", name_at: 0,
-        start: 0, end: 0, fields: no_fields(), words: 0 };
-    return array_repeat::<m::Product>(t, 0);
+fn no_variants() -> [m::Variant] {
+    return array_repeat::<m::Variant>(m::Variant { name: "", at: 0, first: 0, limit: 0 }, 0);
+}
+
+pub fn empty() -> [m::Definition] {
+    t: = m::Definition { source: 0, exposed: false, name: "", name_at: 0,
+        start: 0, end: 0, fields: no_fields(), variants: no_variants(), words: 0 };
+    return array_repeat::<m::Definition>(t, 0);
 }
 
 fn fail(reason: string, file: string, at: i64) -> Index {
@@ -26,20 +30,13 @@ pub fn field(borrow fields: [m::Field], name: string) -> i64 {
     return -1;
 }
 
-fn find(borrow types: [m::Product], source: i64, name: string) -> i64 {
-    for (i: i64, t: m::Product in borrow types) {
-        if t.source == source && t.name == name { return i; }
-    }
-    return -1;
-}
-
-pub fn identify(path: modules::Name, source: i64, borrow types: [m::Product]) -> Reference {
+pub fn identify(path: modules::Name, source: i64, borrow types: [m::Definition]) -> Reference {
     mut error: = path.error;
     mut kind: = m::INT;
     if error == "" {
         if path.source == source && path.name == "bool" { kind = m::BOOL; }
         else if path.source != source || path.name != "i64" {
-            kind = find(borrow types, path.source, path.name);
+            kind = m::type_id(borrow types, path.source, path.name);
             if kind < 0 { error = "unknown-type"; }
             else if path.source != source && !types[kind].exposed { error = "private-type"; }
         }
@@ -50,8 +47,8 @@ pub fn identify(path: modules::Name, source: i64, borrow types: [m::Product]) ->
 }
 
 pub fn read(text: string, pos: i64, source: i64, borrow imports: [m::Import],
-        borrow types: [m::Product], exposed: bool) -> Reference {
-    path: = modules::resolve(text, pos, source, borrow imports);
+        borrow types: [m::Definition], exposed: bool) -> Reference {
+    path: = modules::resolve(text, pos, source, borrow imports, borrow types);
     found: = identify(path, source, borrow types);
     if found.error != "" { return Reference { ..found, at: pos }; }
     if exposed && found.kind >= 0 && !types[found.kind].exposed {
@@ -68,6 +65,72 @@ fn builtin(name: string) -> bool {
     return false;
 }
 
+type Fields { fields: [m::Field], at: i64, error: string }
+
+fn read_fields(text: string, from: i64, source: i64, exposed: bool,
+        borrow imports: [m::Import], borrow types: [m::Definition]) -> Fields {
+    mut pos: = from;
+    mut fields: = no_fields();
+    mut error: = "";
+    while lex::peek(text, pos) != 125 {
+        at: = pos;
+        name: = lex::word(text, pos);
+        if !lex::identifier(name) { error = "expected-name"; break; }
+        if field(borrow fields, name) >= 0 { error = "duplicate-field"; break; }
+        pos = lex::skip(text, pos + byte_len(name));
+        if lex::peek(text, pos) != 58 { error = "expected-colon"; break; }
+        type_at: = lex::skip(text, pos + 1);
+        ref: = read(text, type_at, source, borrow imports, borrow types, exposed);
+        pos = ref.at;
+        if ref.error != "" { error = ref.error; break; }
+        fields = array_append(fields, m::Field { name: name, at: at, type_at: type_at, kind: ref.kind, offset: 0 });
+        if lex::peek(text, pos) == 125 { break; }
+        if lex::peek(text, pos) != 44 { error = "expected-comma"; break; }
+        pos = lex::skip(text, pos + 1);
+    }
+    if error == "" { pos = lex::skip(text, pos + 1); }
+    return Fields { fields: fields, at: pos, error: error };
+}
+
+fn tag(borrow variants: [m::Variant], name: string) -> i64 {
+    for (i: i64, v: m::Variant in borrow variants) {
+        if v.name == name { return i; }
+    }
+    return -1;
+}
+
+pub type Choice { kind: i64, tag: i64, at: i64, error: string }
+
+pub fn choice(text: string, start: i64, path: modules::Name, source: i64, borrow types: [m::Definition]) -> Choice {
+    ref: = identify(path, source, borrow types);
+    mut result: = Choice { kind: ref.kind, tag: -1, at: start, error: ref.error };
+    if ref.error != "" { return result; }
+    if ref.kind < 0 { return Choice { ..result, at: path.at, error: "expected-product" }; }
+    mut pos: = lex::skip(text, ref.at);
+    variants: = types[ref.kind].variants;
+    if array_len(variants) > 0 {
+        if lex::peek(text, pos) != 58 || lex::peek(text, pos + 1) != 58 {
+            return Choice { ..result, at: pos, error: "expected-variant" };
+        }
+        pos = lex::skip(text, pos + 2);
+        name: = lex::word(text, pos);
+        id: = tag(borrow variants, name);
+        if id < 0 { return Choice { ..result, at: pos, error: "unknown-variant" }; }
+        result = Choice { ..result, tag: id };
+        pos = lex::skip(text, pos + byte_len(name));
+    }
+    if lex::peek(text, pos) != 123 {
+        return Choice { ..result, at: pos, error: "expected-open-brace" };
+    }
+    return Choice { ..result, at: pos };
+}
+
+pub fn members(t: m::Definition, id: i64) -> [m::Field] {
+    if id < 0 { return t.fields; }
+    v: = t.variants[id];
+    return array_copy_range(t.fields, v.first, v.limit);
+}
+
 // Collect names across all files before reading field types. A declaration
 // may follow its first use, including one in another type definition.
 pub fn index(borrow files: [modules::File], borrow imports: [m::Import]) -> Index {
@@ -81,7 +144,8 @@ pub fn index(borrow files: [modules::File], borrow imports: [m::Import]) -> Inde
             start: = pos;
             exposed: = lex::word(text, pos) == "pub";
             if exposed { pos = lex::skip(text, pos + 3); }
-            if lex::word(text, pos) != "type" {
+            keyword: = lex::word(text, pos);
+            if keyword != "type" && keyword != "enum" {
                 pos = lex::skip(text, lex::scan(text, pos, false) + 1);
                 continue;
             }
@@ -90,13 +154,13 @@ pub fn index(borrow files: [modules::File], borrow imports: [m::Import]) -> Inde
             if !lex::identifier(name) { return fail("expected-name", origin, at); }
             if builtin(name) { return fail("reserved-type", origin, at); }
             if m::import_id(borrow imports, source, name) >= 0 { return fail("alias-conflict", origin, at); }
-            if find(borrow types, source, name) >= 0 { return fail("duplicate-type", origin, at); }
+            if m::type_id(borrow types, source, name) >= 0 { return fail("duplicate-type", origin, at); }
             open: = lex::skip(text, at + byte_len(name));
             if lex::peek(text, open) != 123 { return fail("expected-type-body", origin, open); }
             end: = lex::scan(text, lex::skip(text, open + 1), true);
             if end == byte_len(text) { return fail("expected-close-brace", origin, end); }
-            types = array_append(types, m::Product { source: source, exposed: exposed,
-                name: name, name_at: at, start: start, end: end, fields: no_fields(), words: 0 });
+            types = array_append(types, m::Definition { source: source, exposed: exposed,
+                name: name, name_at: at, start: start, end: end, fields: no_fields(), variants: no_variants(), words: 0 });
             pos = lex::skip(text, end + 1);
         }
     }
@@ -108,25 +172,41 @@ pub fn index(borrow files: [modules::File], borrow imports: [m::Import]) -> Inde
         if t.source != 0 { origin = files[t.source].name; }
         open: = lex::skip(text, t.name_at + byte_len(t.name));
         mut pos: = lex::skip(text, open + 1);
+        mut keyword: = t.start;
+        if t.exposed { keyword = lex::skip(text, keyword + 3); }
+        sum: = lex::word(text, keyword) == "enum";
+        mut variants: = no_variants();
         mut fields: = no_fields();
+        if sum && pos == t.end { return fail("empty-enum", origin, open); }
         if pos == t.end { return fail("empty-type", origin, open); }
         while pos < t.end {
             at: = pos;
-            name: = lex::word(text, pos);
-            if !lex::identifier(name) { return fail("expected-name", origin, at); }
-            if field(borrow fields, name) >= 0 { return fail("duplicate-field", origin, at); }
-            pos = lex::skip(text, at + byte_len(name));
-            if lex::peek(text, pos) != 58 { return fail("expected-colon", origin, pos); }
-            type_at: = lex::skip(text, pos + 1);
-            ref: = read(text, type_at, t.source, borrow imports, borrow types, t.exposed);
-            if ref.error != "" { return fail(ref.error, origin, ref.at); }
-            fields = array_append(fields, m::Field { name: name, at: at, type_at: type_at, kind: ref.kind, offset: 0 });
-            pos = ref.at;
+            mut name: = "";
+            mut body: = true;
+            if sum {
+                name = lex::word(text, pos);
+                if !lex::identifier(name) { return fail("expected-variant", origin, pos); }
+                if tag(borrow variants, name) >= 0 { return fail("duplicate-variant", origin, pos); }
+                pos = lex::skip(text, pos + byte_len(name));
+                body = lex::peek(text, pos) == 123;
+                if body { pos = lex::skip(text, pos + 1); }
+            }
+            first: = array_len(fields);
+            if body {
+                list: = read_fields(text, pos, t.source, t.exposed, borrow imports, borrow types);
+                if list.error != "" { return fail(list.error, origin, list.at); }
+                for (f: m::Field in borrow list.fields) { fields = array_append(fields, f); }
+                pos = list.at;
+            }
+            if !sum { break; }
+            variants = array_append(variants, m::Variant {
+                name: name, at: at, first: first, limit: array_len(fields)
+            });
             if pos == t.end { break; }
             if lex::peek(text, pos) != 44 { return fail("expected-comma", origin, pos); }
             pos = lex::skip(text, pos + 1);
         }
-        types[i] = m::Product { ..t, fields: fields };
+        types[i] = m::Definition { ..t, fields: fields, variants: variants };
     }
 
     // Finish each nested type before assigning its parent's offsets. This
@@ -156,16 +236,25 @@ pub fn index(borrow files: [modules::File], borrow imports: [m::Import]) -> Inde
             }
             mut fields: = types[i].fields;
             mut words: = 0;
+            mut offset: = 0;
+            mut variant: = 0;
+            variants: = types[i].variants;
+            if array_len(variants) > 0 { words = 1; }
             for (mut j: = 0; j < array_len(fields); j = j + 1) {
-                fields[j] = m::Field { ..fields[j], offset: words };
-                words = words + m::words(borrow types, fields[j].kind);
+                while variant < array_len(variants) && variants[variant].first == j {
+                    offset = 1;
+                    variant = variant + 1;
+                }
+                fields[j] = m::Field { ..fields[j], offset: offset };
+                offset = offset + m::words(borrow types, fields[j].kind);
+                if words < offset { words = offset; }
                 if words > 256 {
                     mut origin: = "";
                     if types[i].source != 0 { origin = files[types[i].source].name; }
                     return fail("product-size", origin, fields[j].at);
                 }
             }
-            types[i] = m::Product { ..types[i], fields: fields, words: words };
+            types[i] = m::Definition { ..types[i], fields: fields, words: words };
             active[i] = false;
             top = top - 1;
         }

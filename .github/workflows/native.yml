@@ -80,7 +80,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: Cerune-Lang/Cerune
-          ref: 074d73975463458bbc49f5db444d765448d9a434
+          ref: 4283e8c560cbd7980352623ddd89c5e2b6d009ab
           path: target/Cerune
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.98.0
@@ -124,6 +124,8 @@ jobs:
       - run: ${{ matrix.objcopy }} -O binary --only-section=.text stage1/beacons-probe.o stage1/beacons-probe.bin
       - run: clang --target=x86_64-unknown-linux-gnu -c stage1/gates-probe.s -o stage1/gates-probe.o
       - run: ${{ matrix.objcopy }} -O binary --only-section=.text stage1/gates-probe.o stage1/gates-probe.bin
+      - run: clang --target=x86_64-unknown-linux-gnu -c stage1/signals-probe.s -o stage1/signals-probe.o
+      - run: ${{ matrix.objcopy }} -O binary --only-section=.text stage1/signals-probe.o stage1/signals-probe.bin
       - name: Compare Clang bytes with the Cerune libraries
         run: >-
           ./target/bootstrap/release/cerune${{ matrix.suffix }} project run bytes
@@ -135,6 +137,11 @@ jobs:
           if-no-files-found: error
       - run: clang --target=${{ matrix.triple }} stage1/station-native.s -o stage1/station${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/gates-native.s -o stage1/gates${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/signals-native.s -o stage1/signals${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/classifier-native.s -o stage1/classifier${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/guardorder-native.s -o stage1/guardorder${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/stopmatch-native.s -o stage1/stopmatch${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/loopmatch-native.s -o stage1/loopmatch${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/locks-native.s -o stage1/locks${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/across-native.s -o stage1/across${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/priority-native.s -o stage1/priority${{ matrix.suffix }}

@@ -1,3 +1,4 @@
+import "ir.ceru" as ir;
 import "products.ceru" as products;
 import "ascii.ceru" as ascii;
 import "lex.ceru" as lex;
@@ -6,7 +7,7 @@ import "expr.ceru" as expr;
 
 // The for initializer may introduce a name. Its update can only reassign.
 pub type Statement {
-    code: [m::Instruction], slots: i64, at: i64, error: string,
+    code: [ir::Instruction], slots: i64, at: i64, error: string,
     declare: bool, binding: m::Binding, returning: bool
 }
 
@@ -17,7 +18,7 @@ fn fail(reason: string, at: i64) -> Statement {
 }
 
 pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
-        borrow headers: [m::Header], source: i64, borrow imports: [m::Import], borrow types: [m::Product],
+        borrow headers: [m::Header], source: i64, borrow imports: [m::Import], borrow types: [m::Definition],
         id: i64, scope: i64, free: i64,
         initializer: bool, update: bool) -> Statement {
     mut name_at: = statement;
@@ -97,10 +98,10 @@ pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
     mut slots: = part.slots;
     mut code: = m::no_code();
     if printing || returning {
-        mut last: m::Action = m::Action::Print {};
-        if returning { last = m::Action::Return { first: part.first }; }
-        else if part.kind == m::BOOL { last = m::Action::PrintBool {}; }
-        code = array_append(part.code, m::Instruction { action: last, start: statement, end: end });
+        mut last: ir::Action = ir::Action::Print {};
+        if returning { last = ir::Action::Return { first: part.first }; }
+        else if part.kind == m::BOOL { last = ir::Action::PrintBool {}; }
+        code = array_append(part.code, ir::Instruction { action: last, start: statement, end: end });
     } else {
         words: = m::words(borrow types, part.kind);
         if declare && slots < slot + words { slots = slot + words; }

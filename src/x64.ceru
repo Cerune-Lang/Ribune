@@ -1,3 +1,4 @@
+import "ir.ceru" as ir;
 import "width.ceru" as width;
 import "model.ceru" as p;
 import "layout.ceru" as layout;
@@ -18,7 +19,7 @@ pub fn decimal(n: i64) -> string {
     return str::from_utf8(digits);
 }
 
-fn span(op: p::Instruction) -> string {
+fn span(op: ir::Instruction) -> string {
     return concat(decimal(op.start), concat("..", decimal(op.end)));
 }
 
@@ -34,24 +35,24 @@ fn failure(label: string, bytes: string, reason: string, fail: string) -> string
 
 fn position(slot: i64) -> string { return decimal(layout::slot_offset(slot)); }
 
-fn load(input: p::Operand, register: string) -> string {
+fn load(input: ir::Operand, register: string) -> string {
     match input {
-        p::Operand::Literal { value: value } => {
+        ir::Operand::Literal { value: value } => {
             return concat("  movabsq $", concat(decimal(value), concat(", ", concat(register, "\n"))));
         },
-        p::Operand::Local { slot: slot } => {
+        ir::Operand::Local { slot: slot } => {
             return concat("  movq ", concat(position(slot), concat("(%rsp), ", concat(register, "\n"))));
         },
     }
 }
 
-fn calculate(input: p::Operand, op: string, label: string) -> string {
+fn calculate(input: ir::Operand, op: string, label: string) -> string {
     line: = concat(load(input, "%r10"), concat("  ", op));
     return concat(line, concat(" %r10, %rax\n  jo .Loverflow", concat(label, "\n")));
 }
 
 // Check both idiv traps before the processor can raise an exception.
-fn divide(input: p::Operand, label: string) -> string {
+fn divide(input: ir::Operand, label: string) -> string {
     mut text: = load(input, "%r10");
     text = concat(text, concat("  testq %r10, %r10\n  je .Lzero", label));
     text = concat(text, concat("\n  cmpq $-1, %r10\n  jne .Ldivide", label));
@@ -73,33 +74,33 @@ fn restore(frame: string) -> string {
     return concat("  addq $", concat(frame, ", %rsp\n  retq\n"));
 }
 
-fn compare(relation: p::Relation) -> string {
+fn compare(relation: ir::Relation) -> string {
     match relation {
-        p::Relation::Equal {} => { return "sete"; },
-        p::Relation::NotEqual {} => { return "setne"; },
-        p::Relation::Less {} => { return "setl"; },
-        p::Relation::LessEqual {} => { return "setle"; },
-        p::Relation::Greater {} => { return "setg"; },
-        p::Relation::GreaterEqual {} => { return "setge"; },
+        ir::Relation::Equal {} => { return "sete"; },
+        ir::Relation::NotEqual {} => { return "setne"; },
+        ir::Relation::Less {} => { return "setl"; },
+        ir::Relation::LessEqual {} => { return "setle"; },
+        ir::Relation::Greater {} => { return "setg"; },
+        ir::Relation::GreaterEqual {} => { return "setge"; },
     }
 }
 
-fn branch(test: p::Test) -> string {
+fn branch(test: ir::Test) -> string {
     match test {
-        p::Test::Always {} => { return "  jmp "; },
-        p::Test::Zero {} => { return "  testq %rax, %rax\n  je "; },
-        p::Test::Nonzero {} => { return "  testq %rax, %rax\n  jne "; },
+        ir::Test::Always {} => { return "  jmp "; },
+        ir::Test::Zero {} => { return "  testq %rax, %rax\n  je "; },
+        ir::Test::Nonzero {} => { return "  testq %rax, %rax\n  jne "; },
     }
 }
 
-pub fn destination(role: p::Label, site: i64) -> string {
+pub fn destination(role: ir::Label, site: i64) -> string {
     number: = decimal(site);
     match role {
-        p::Label::Head {} => { return concat(".Lhead", number); },
-        p::Label::Leave {} => { return concat(".Lleave", number); },
-        p::Label::Step {} => { return concat(".Lstep", number); },
-        p::Label::Otherwise {} => { return concat(".Lotherwise", number); },
-        p::Label::Short {} => { return concat(".Lshort", number); },
+        ir::Label::Head {} => { return concat(".Lhead", number); },
+        ir::Label::Leave {} => { return concat(".Lleave", number); },
+        ir::Label::Step {} => { return concat(".Lstep", number); },
+        ir::Label::Otherwise {} => { return concat(".Lotherwise", number); },
+        ir::Label::Short {} => { return concat(".Lshort", number); },
     }
 }
 
@@ -123,7 +124,7 @@ fn receive(windows: bool, words: i64) -> string {
 fn send_result(first: i64, words: i64, destination: i64) -> string {
     mut text: = concat("  movq ", concat(decimal(destination), "(%rsp), %r11\n"));
     for (mut j: = 0; j < words; j = j + 1) {
-        text = concat(text, load(p::Operand::Local { slot: first + j }, "%rax"));
+        text = concat(text, load(ir::Operand::Local { slot: first + j }, "%rax"));
         text = concat(text, concat("  movq %rax, ", concat(decimal(8 * j), "(%r11)\n")));
     }
     return text;
@@ -131,7 +132,7 @@ fn send_result(first: i64, words: i64, destination: i64) -> string {
 
 // Scalar results use rax. A failure already reported by the callee uses edx.
 fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, origin: string,
-        borrow headers: [p::Header], borrow types: [p::Product]) -> string {
+        borrow headers: [p::Header], borrow types: [p::Definition]) -> string {
     product: = id >= 0 && headers[id].result >= 0;
     storage: = layout::frame(body.slots, product);
     frame: = decimal(storage.bytes);
@@ -167,60 +168,60 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
         text = concat(text, concat("# rb ", concat(label, concat(" bytes=", concat(bytes, "\n")))));
         text = concat(text, concat(".Lrb", concat(label, ":\n")));
         match op.action {
-            p::Action::Load { input: input } => { text = concat(text, load(input, "%rax")); },
-            p::Action::Add { input: input } => {
+            ir::Action::Load { input: input } => { text = concat(text, load(input, "%rax")); },
+            ir::Action::Add { input: input } => {
                 text = concat(text, calculate(input, "addq", label));
                 errors = concat(errors, failure(concat("overflow", label), bytes, "integer-overflow", fail));
             },
-            p::Action::Subtract { input: input } => {
+            ir::Action::Subtract { input: input } => {
                 text = concat(text, calculate(input, "subq", label));
                 errors = concat(errors, failure(concat("overflow", label), bytes, "integer-overflow", fail));
             },
-            p::Action::Multiply { input: input } => {
+            ir::Action::Multiply { input: input } => {
                 text = concat(text, calculate(input, "imulq", label));
                 errors = concat(errors, failure(concat("overflow", label), bytes, "integer-overflow", fail));
             },
-            p::Action::Divide { input: input } => {
+            ir::Action::Divide { input: input } => {
                 text = concat(text, divide(input, label));
                 errors = concat(errors, failure(concat("zero", label), bytes, "division-by-zero", fail));
                 errors = concat(errors, failure(concat("overflow", label), bytes, "division-overflow", fail));
             },
-            p::Action::Call { id: target, first: first, count: argc } => {
+            ir::Action::Call { id: target, first: first, count: argc } => {
                 if argc > 4 || headers[target].result >= 0 {
                     text = concat(text, concat("  leaq ", concat(position(first), "(%rsp), %r11\n")));
                 }
                 if argc <= 4 {
                     for (mut j: = 0; j < argc; j = j + 1) {
-                        text = concat(text, load(p::Operand::Local { slot: first + j }, argument(windows, j)));
+                        text = concat(text, load(ir::Operand::Local { slot: first + j }, argument(windows, j)));
                     }
                 }
                 text = concat(text, concat("  call .Lfn", concat(decimal(target), "\n")));
                 text = concat(text, concat("  testl %edx, %edx\n  jne ", concat(fail, "\n")));
             },
-            p::Action::Return { first: first } => {
+            ir::Action::Return { first: first } => {
                 if product {
                     text = concat(text, send_result(first, types[headers[id].result].words, storage.destination));
                 }
                 text = concat(text, concat("  xorl %edx, %edx\n", restore(frame)));
             },
-            p::Action::Store { slot: slot } => {
+            ir::Action::Store { slot: slot } => {
                 text = concat(text, concat("  movq %rax, ", concat(position(slot), "(%rsp)\n")));
             },
-            p::Action::Compare { relation: relation, input: input } => {
+            ir::Action::Compare { relation: relation, input: input } => {
                 text = concat(text, load(input, "%r10"));
                 text = concat(text, concat("  cmpq %r10, %rax\n  ", compare(relation)));
                 text = concat(text, " %al\n  movzbq %al, %rax\n");
             },
-            p::Action::Jump { test: test, label: role, site: site } => {
+            ir::Action::Jump { test: test, label: role, site: site } => {
                 text = concat(text, concat(branch(test), concat(concat(destination(role, site), suffix), "\n")));
             },
-            p::Action::Mark { label: role, site: site } => {
+            ir::Action::Mark { label: role, site: site } => {
                 text = concat(text, concat(concat(destination(role, site), suffix), ":\n"));
             },
-            p::Action::PrintBool {} => {
+            ir::Action::PrintBool {} => {
                 text = concat(text, concat("  call rb_print_bool\n  testl %eax, %eax\n  jne ", concat(fail, "\n")));
             },
-            p::Action::Print {} => {
+            ir::Action::Print {} => {
                 text = concat(text, concat("  call rb_print\n  testl %eax, %eax\n  jne ", concat(fail, "\n")));
             },
         }
@@ -239,19 +240,33 @@ fn type_name(kind: i64) -> string {
     return decimal(kind);
 }
 
-fn type_map(borrow types: [p::Product]) -> string {
+fn type_map(borrow types: [p::Definition]) -> string {
     mut text: = "";
-    for (i: i64, t: p::Product in borrow types) {
+    for (i: i64, t: p::Definition in borrow types) {
         text = concat(text, concat("# rb type=", concat(decimal(i), " file=")));
         text = concat(text, concat(decimal(t.source + 1), concat(" byte=", decimal(t.name_at))));
         text = concat(text, concat(" words=", concat(decimal(t.words), "\n")));
-        for (f: p::Field in borrow t.fields) {
+        mut tag: = 0;
+        for (j: i64, f: p::Field in borrow t.fields) {
+            while tag < array_len(t.variants) && t.variants[tag].first == j {
+                text = concat(text, variant_map(t.variants[tag], tag));
+                tag = tag + 1;
+            }
             text = concat(text, concat("# rb field=", concat(f.name, " byte=")));
             text = concat(text, concat(decimal(f.at), concat(" offset=", decimal(8 * f.offset))));
             text = concat(text, concat(" type=", concat(type_name(f.kind), "\n")));
         }
+        while tag < array_len(t.variants) {
+            text = concat(text, variant_map(t.variants[tag], tag));
+            tag = tag + 1;
+        }
     }
     return text;
+}
+
+fn variant_map(v: p::Variant, tag: i64) -> string {
+    line: = concat("# rb variant=", concat(v.name, concat(" byte=", decimal(v.at))));
+    return concat(line, concat(" tag=", concat(decimal(tag), "\n")));
 }
 
 pub fn emit(program: p::Program, windows: bool) -> string {
@@ -263,8 +278,8 @@ pub fn emit(program: p::Program, windows: bool) -> string {
         text = concat(text, concat(" target=", decimal(link.target + 1)));
         text = concat(text, concat(" source=", concat(program.files[link.target], "\n")));
     }
-    text = concat(text, type_map(borrow program.products));
-    text = concat(text, emit_body(program.entry, windows, -1, 0, 0, "", borrow program.headers, borrow program.products));
+    text = concat(text, type_map(borrow program.types));
+    text = concat(text, emit_body(program.entry, windows, -1, 0, 0, "", borrow program.headers, borrow program.types));
     mut base: = array_len(program.entry.code);
     for (i: i64, header: p::Header in borrow program.headers) {
         mut origin: = "";
@@ -275,7 +290,7 @@ pub fn emit(program: p::Program, windows: bool) -> string {
         text = concat(text, concat("# rb function=", concat(decimal(i), " name-bytes=")));
         text = concat(text, concat(decimal(header.name_at), concat("..", concat(decimal(end), concat(origin, "\n")))));
         text = concat(text, emit_body(program.functions[i], windows, i, base, header.source, origin,
-            borrow program.headers, borrow program.products));
+            borrow program.headers, borrow program.types));
         base = base + array_len(program.functions[i].code);
     }
     return concat(text, rt::runtime(windows));
