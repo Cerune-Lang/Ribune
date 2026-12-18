@@ -26,7 +26,7 @@ jobs:
             objcopy: llvm-objcopy
             suffix: ".exe"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,7 +39,7 @@ jobs:
           GIT_CONFIG_VALUE_0: "false"
         with:
           repository: Cerune-Lang/Sashimi
-          ref: 2e2db1f4250f64ed2d13a9c16bec3109e9bf25b9
+          ref: a4dc3afb87a97be4180cdd45ca58d7523eeee051
           path: target/Sashimi
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -53,7 +53,7 @@ jobs:
           GIT_CONFIG_VALUE_0: "false"
         with:
           repository: Cerune-Lang/Symnexa
-          ref: 05762cedfa37a1c550d732c2ab67402fcac12676
+          ref: 8815585fb10ef1ca5f86157c80e7dbe21a3ba0ec
           path: target/Symnexa
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -64,7 +64,8 @@ jobs:
         uses: Cerune-Lang/setup-cerune@664badd0a1afaf8ac2e21f21433e4808cb8a173f
         with:
           version: '0.11.0'
-      - run: cerune project check --manifest Cerune.toml --allow-read . --sources
+      - name: Record the sources seen by the released compiler
+        run: cerune project check --manifest Cerune.toml --allow-read . --sources --json > target/release-sources.json
       - run: cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .
       - name: Build Ribuné with the released Cerune compiler
         run: >-
@@ -75,12 +76,40 @@ jobs:
           cerune project release verify --manifest Cerune.toml --tests Cerune.test.toml
           --release Cerune.release.toml --target ${{ matrix.triple }} --allow-read .
           --build stage1 --receipt target/stage1-verification.json
-      - name: Register the compiler and test executables
+      - id: compiler
+        uses: actions/checkout@v7
+        with:
+          repository: Cerune-Lang/Cerune
+          ref: d1878e0710b6f2d6ca9b507ff7f7d16224e78568
+          path: target/Cerune
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.98.0
+      - name: Build the pinned development compiler
+        run: >-
+          cargo build --release --locked --manifest-path target/Cerune/Cargo.toml
+          --target-dir target/bootstrap --bin cerune
+      - name: Record the sources seen by the development compiler
+        run: >-
+          ./target/bootstrap/release/cerune${{ matrix.suffix }} project check
+          --manifest Cerune.toml --allow-read . --sources --json > target/development-sources.json
+      - name: Build the same Ribuné sources with the development compiler
+        run: >-
+          ./target/bootstrap/release/cerune${{ matrix.suffix }} project build native ribune
+          --manifest Cerune.toml --allow-read . --target ${{ matrix.triple }}
+          --linker "${{ matrix.linker }}" -o target/stage1-dev
+      - name: Verify the second stage 1 build
+        run: >-
+          ./target/bootstrap/release/cerune${{ matrix.suffix }} project release verify
+          --manifest Cerune.toml --tests Cerune.test.toml --release Cerune.release.toml
+          --target ${{ matrix.triple }} --allow-read . --build target/stage1-dev
+          --receipt target/stage1-dev-verification.json
+      - name: Register both stage 1 builds and the test executables
         run: >-
           cerune run tests/configure.ceru --file-root stage1 -- ${{ matrix.triple }}
           "${{ github.workspace }}" "${{ steps.kit.outputs.cerune }}" "${{ github.workspace }}/stage1"
           "${{ steps.kit.outputs.kit }}/process-runtime/bin/cerune-process-supervisor"
-      - name: Check five routes and rejected inputs
+          "${{ github.workspace }}/target/stage1-dev"
+      - name: Check both stage 1 builds, all five routes and rejected inputs
         run: >-
           cerune run-vm tests/compile.ceru --file-root stage1 --process-config stage1/compile.json
           -- ${{ matrix.triple }} "${{ github.workspace }}/stage1"
@@ -94,7 +123,9 @@ jobs:
       - run: clang --target=x86_64-unknown-linux-gnu -c stage1/beacons-probe.s -o stage1/beacons-probe.o
       - run: ${{ matrix.objcopy }} -O binary --only-section=.text stage1/beacons-probe.o stage1/beacons-probe.bin
       - name: Compare Clang bytes with the Cerune libraries
-        run: cerune project run bytes --manifest Cerune.bytes.toml --allow-read . --file-root stage1 -- ${{ matrix.triple }}
+        run: >-
+          ./target/bootstrap/release/cerune${{ matrix.suffix }} project run bytes
+          --manifest Cerune.bytes.toml --allow-read . --file-root stage1 -- ${{ matrix.triple }}
       - uses: actions/upload-artifact@v7
         with:
           name: instruction-offsets-${{ matrix.triple }}
@@ -126,6 +157,18 @@ jobs:
         with:
           name: stage1-${{ matrix.triple }}-cerune-${{ steps.kit.outputs.version }}-${{ steps.kit.outputs.sha256 }}-${{ github.sha }}
           path: target/stage1-verification.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stage1-${{ matrix.triple }}-dev-${{ steps.compiler.outputs.commit }}-${{ github.sha }}
+          path: target/stage1-dev-verification.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: compiler-inputs-${{ matrix.triple }}
+          path: |
+            target/release-sources.json
+            target/development-sources.json
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:

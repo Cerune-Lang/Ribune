@@ -1,4 +1,6 @@
 import "std:env" as env;
+import "std:bytes" as le;
+import "std:option" as opt;
 import "std:fs" as fs;
 import "std:fs::bytes" as binary;
 import "../src/parser.ceru" as frontend;
@@ -6,12 +8,6 @@ import "../src/model.ceru" as m;
 import "../src/x64.ceru" as x64;
 import "pkg:assembler::x64" as isa;
 import "pkg:linker::pc32" as pc32;
-
-fn offset(borrow code: [u8], at: i64) -> i64 {
-    mut n: = 0;
-    for (mut i: = 3; i >= 0; i = i - 1) { n = n * 256 + i64(code[at + i]); }
-    return n;
-}
 
 // Return the next byte, or -1 on a mismatch. A stack offset may occupy one or four bytes.
 fn instruction(borrow code: [u8], at: i64, op: isa::Instruction) -> i64 {
@@ -212,8 +208,16 @@ fn verify(name: string, file: string, expected: i64, mutations: i64, windows: bo
     mut changed: = 0;
     mut trial: [u8] = data;
     for (mut i: = 0; i < count; i = i + 1) {
-        at: = offset(borrow data, table + i * 8);
-        target: = offset(borrow data, table + i * 8 + 4);
+        opt::Option::<u64>::Some { value: position } = le::read_le(borrow data, table + i * 8, 4) else {
+            print("invalid instruction position");
+            return "";
+        };
+        opt::Option::<u64>::Some { value: destination } = le::read_le(borrow data, table + i * 8 + 4, 4) else {
+            print("invalid target");
+            return "";
+        };
+        at: i64 = i64(position);
+        target: i64 = i64(destination);
         op: = program.entry.code[i];
         print([op.start, op.end, at, target]);
         if at <= previous || !check(op, borrow data[0..table], at, target, windows) {

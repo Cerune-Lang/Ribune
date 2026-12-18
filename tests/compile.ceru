@@ -7,8 +7,10 @@ import "../src/x64.ceru" as x64;
 fn compile(route: string, source: string, output: string) -> test::Result {
     triple: = test::arg(0);
     folder: = test::arg(1);
-    if route == "native" {
-        return test::run("stage1", array_copy(["--cerune-runtime-v1", "--file-root", folder, "--", triple, source, output]));
+    if route == "native" || route == "development" {
+        mut tool: = "stage1";
+        if route == "development" { tool = "development"; }
+        return test::run(tool, array_copy(["--cerune-runtime-v1", "--file-root", folder, "--", triple, source, output]));
     }
     mut command: = "run";
     if route == "mir" || route == "ssa" { command = "run-mir"; }
@@ -63,11 +65,11 @@ fn probe(file: string, source: string, native: string) -> void {
 fn check(name: string, source: string, instructions: string, reason: string) -> bool {
     file: = concat(name, ".ceru");
     fs::write_new(file, source, 16384);
-    routes: = ["native", "hir", "mir", "ssa", "vm"];
+    routes: = ["native", "development", "hir", "mir", "ssa", "vm"];
     mut expected: = concat("ribune-v1 ok target=", concat(test::arg(0), concat(" instructions=", instructions)));
     if reason != "" { expected = concat("ribune-v1 error ", reason); }
     mut native: = "";
-    for (mut i: = 0; i < 5; i = i + 1) {
+    for (mut i: = 0; i < array_len(routes); i = i + 1) {
         output: = concat(name, concat("-", concat(routes[i], ".s")));
         result: = compile(routes[i], file, output);
         if result.exit != 0 || result.err != "" || result.out != concat(expected, "\n") {
@@ -94,9 +96,12 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
     if name == "harbour" {
         if !contains(native, "# rb 1 bytes=40..46\n") { return false; }
         probe("probe.s", source, native);
-        retry: = compile("native", file, "harbour-native.s");
-        if retry.exit != 1 || retry.out != "" || fs::read_text("harbour-native.s", 131072) != native {
-            return false;
+        for (route: string in ["native", "development"]) {
+            retry: = compile(route, file, "harbour-native.s");
+            if retry.exit != 1 || retry.out != "" || fs::read_text("harbour-native.s", 131072) != native {
+                print(route);
+                return false;
+            }
         }
     }
     if name == "locals" {
@@ -114,13 +119,16 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
 }
 
 fn check_input(input: [u8], expected: string) -> bool {
-    result: = test::run_input("stage1", array_copy(["--check"]), input);
-    if result.exit != 0 || result.err != "" || result.out != expected {
-        print("unexpected --check result");
-        print(array_len(input));
-        print(result.out);
-        print(result.err);
-        return false;
+    for (tool: string in ["stage1", "development"]) {
+        result: = test::run_input(tool, array_copy(["--check"]), input);
+        if result.exit != 0 || result.err != "" || result.out != expected {
+            print("unexpected --check result");
+            print(tool);
+            print(array_len(input));
+            print(result.out);
+            print(result.err);
+            return false;
+        }
     }
     return true;
 }
@@ -229,9 +237,11 @@ fn main() -> void {
     if !check("colon", "mut x = 2;", "", "expected-colon byte=6") { return; }
     if !check("forward", "x: = y;y: = 2;", "", "unknown-binding byte=5") { return; }
     if !check("keyword", "if: = 5;", "", "expected-operand byte=2") { return; }
-    missing: = test::run("stage1", array_repeat::<string>("", 0));
-    bad: = test::run("stage1", array_copy(["host"]));
-    if missing.exit != 0 || missing.out != "ribune-v1 error expected-target\n" { return; }
-    if bad.exit != 0 || bad.out != "ribune-v1 error invalid-target\n" { return; }
+    for (tool: string in ["stage1", "development"]) {
+        missing: = test::run(tool, array_repeat::<string>("", 0));
+        bad: = test::run(tool, array_copy(["host"]));
+        if missing.exit != 0 || missing.err != "" || missing.out != "ribune-v1 error expected-target\n" { return; }
+        if bad.exit != 0 || bad.err != "" || bad.out != "ribune-v1 error invalid-target\n" { return; }
+    }
     fs::write_new("compiled.txt", test::summary(), 128);
 }
