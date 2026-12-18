@@ -106,3 +106,28 @@ pub fn load(entry: string, text: string) -> Graph {
     }
     return Graph { files: files, imports: imports, error: "", origin: "", at: 0 };
 }
+
+pub type Name { source: i64, name: string, at: i64, error: string }
+
+// Only the first qualifier can use a private import of the current file.
+pub fn resolve(text: string, start: i64, source: i64, borrow imports: [m::Import]) -> Name {
+    mut owner: = source;
+    mut at: = start;
+    mut name: = lex::word(text, at);
+    mut error: = "";
+    while true {
+        if !lex::identifier(name) {
+            error = "expected-name";
+            break;
+        }
+        next: = lex::skip(text, at + byte_len(name));
+        if lex::peek(text, next) != 58 || lex::peek(text, next + 1) != 58 { break; }
+        id: = m::import_id(borrow imports, owner, name);
+        if id < 0 { error = "unknown-alias"; break; }
+        if owner != source && !imports[id].exposed { error = "private-alias"; break; }
+        owner = imports[id].target;
+        at = lex::skip(text, next + 2);
+        name = lex::word(text, at);
+    }
+    return Name { source: owner, name: name, at: at, error: error };
+}

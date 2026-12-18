@@ -1,3 +1,4 @@
+import "products.ceru" as products;
 import "ascii.ceru" as ascii;
 import "lex.ceru" as lex;
 import "model.ceru" as m;
@@ -10,13 +11,13 @@ pub type Statement {
 }
 
 fn fail(reason: string, at: i64) -> Statement {
-    empty: = m::Binding { name: "", mutable: false, start: 0, slot: 0, boolean: false };
+    empty: = m::Binding { name: "", mutable: false, start: 0, slot: 0, kind: m::INT };
     return Statement { code: m::no_code(), slots: 0, at: at, error: reason,
         declare: false, binding: empty, returning: false };
 }
 
 pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
-        borrow headers: [m::Header], source: i64, borrow imports: [m::Import],
+        borrow headers: [m::Header], source: i64, borrow imports: [m::Import], borrow types: [m::Product],
         id: i64, scope: i64, free: i64,
         initializer: bool, update: bool) -> Statement {
     mut name_at: = statement;
@@ -27,7 +28,8 @@ pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
     mut declare: = false;
     mut writable: = false;
     mut slot: = -1;
-    mut kind: = "infer";
+    mut infer_type: = true;
+    mut kind: = m::INT;
     if (initializer || update) && (printing || returning) { return fail("expected-assignment", statement); }
     if printing {
         if lex::peek(text, pos) != 40 { return fail("expected-open-paren", pos); }
@@ -54,25 +56,33 @@ pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
             slot = free;
             pos = lex::skip(text, pos + 1);
             if lex::peek(text, pos) != 61 {
-                kind = lex::word(text, pos);
-                if kind != "i64" && kind != "bool" && kind != "infer" { return fail("expected-scalar-type", pos); }
-                pos = lex::skip(text, pos + byte_len(kind));
+                if lex::word(text, pos) == "infer" {
+                    pos = lex::skip(text, pos + 5);
+                } else {
+                    ref: = products::read(text, pos, source, borrow imports, borrow types, false);
+                    if ref.error != "" { return fail(ref.error, ref.at); }
+                    kind = ref.kind;
+                    infer_type = false;
+                    pos = ref.at;
+                }
             }
         } else {
             if name_at != statement { return fail("expected-colon", pos); }
             if index < 0 { return fail("unknown-binding", statement); }
+            if lex::peek(text, pos) == 46 { return fail("field-assignment", pos); }
             if !bindings[index].mutable { return fail("immutable-binding", statement); }
             slot = bindings[index].slot;
-            kind = "i64";
-            if bindings[index].boolean { kind = "bool"; }
+            kind = bindings[index].kind;
+            infer_type = false;
         }
         if lex::peek(text, pos) != 61 { return fail("expected-equals", pos); }
         pos = lex::skip(text, pos + 1);
     }
-    part: = expr::parse(text, pos, borrow bindings, borrow headers, source, borrow imports, 1, free, 0);
+    part: = expr::parse(text, pos, borrow bindings, borrow headers, source, borrow imports, borrow types, 1, free, 0, true);
     if part.error != "" { return fail(part.error, part.at); }
-    if returning && headers[id].boolean != part.boolean { return fail("return-type", pos); }
-    if kind != "infer" && (kind == "bool") != part.boolean { return fail("binding-type", pos); }
+    if returning && headers[id].result != part.kind { return fail("return-type", pos); }
+    if !infer_type && kind != part.kind { return fail("binding-type", pos); }
+    if printing && part.kind >= 0 { return fail("expected-scalar", pos); }
     pos = lex::skip(text, part.at);
     if printing {
         if lex::peek(text, pos) != 41 { return fail("expected-operator-or-close-paren", pos); }
@@ -81,16 +91,21 @@ pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
     if update {
         if lex::peek(text, pos) != 41 { return fail("expected-close-paren", pos); }
     } else if lex::peek(text, pos) != 59 { return fail("expected-semicolon", pos); }
-    mut last: m::Action = m::Action::Print {};
-    if returning { last = m::Action::Return {}; }
-    else if !printing { last = m::Action::Store { slot: slot }; }
-    else if part.boolean { last = m::Action::PrintBool {}; }
     mut end: = pos + 1;
     if update { end = part.at; }
-    output: = m::Instruction { action: last, start: statement, end: end };
-    binding: = m::Binding { name: name, mutable: writable, start: name_at, slot: slot, boolean: part.boolean };
+    binding: = m::Binding { name: name, mutable: writable, start: name_at, slot: slot, kind: part.kind };
     mut slots: = part.slots;
-    if declare && slots <= slot { slots = slot + 1; }
-    return Statement { code: array_append(part.code, output), slots: slots,
-        at: lex::skip(text, pos + 1), error: "", declare: declare, binding: binding, returning: returning };
+    mut code: = m::no_code();
+    if printing || returning {
+        mut last: m::Action = m::Action::Print {};
+        if returning { last = m::Action::Return { first: part.first }; }
+        else if part.kind == m::BOOL { last = m::Action::PrintBool {}; }
+        code = array_append(part.code, m::Instruction { action: last, start: statement, end: end });
+    } else {
+        words: = m::words(borrow types, part.kind);
+        if declare && slots < slot + words { slots = slot + words; }
+        code = expr::store(part, slot, words, statement, end);
+    }
+    return Statement { code: code, slots: slots, at: lex::skip(text, pos + 1), error: "",
+        declare: declare, binding: binding, returning: returning };
 }

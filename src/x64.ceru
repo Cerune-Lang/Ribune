@@ -103,10 +103,38 @@ pub fn destination(role: p::Label, site: i64) -> string {
     }
 }
 
-// Private functions return the i64 in rax and an already-reported failure in edx.
-// Save the arguments before the body makes its first call.
-fn emit_body(body: p::Body, windows: bool, id: i64, arity: i64, base: i64, source: i64, origin: string) -> string {
-    frame: = decimal(layout::frame_size(body.slots));
+// The caller owns the argument slots. A wide call reads from them via r11.
+// A product result reuses that space only after the callee saved the inputs.
+fn receive(windows: bool, words: i64) -> string {
+    mut text: = "";
+    for (mut j: = 0; j < words; j = j + 1) {
+        mut reg: = "%rax";
+        if words > 4 {
+            text = concat(text, concat("  movq ", concat(decimal(8 * j), "(%r11), %rax\n")));
+        } else {
+            reg = argument(windows, j);
+        }
+        text = concat(text, concat("  movq ", concat(reg, ", ")));
+        text = concat(text, concat(position(j), "(%rsp)\n"));
+    }
+    return text;
+}
+
+fn send_result(first: i64, words: i64, destination: i64) -> string {
+    mut text: = concat("  movq ", concat(decimal(destination), "(%rsp), %r11\n"));
+    for (mut j: = 0; j < words; j = j + 1) {
+        text = concat(text, load(p::Operand::Local { slot: first + j }, "%rax"));
+        text = concat(text, concat("  movq %rax, ", concat(decimal(8 * j), "(%r11)\n")));
+    }
+    return text;
+}
+
+// Scalar results use rax. A failure already reported by the callee uses edx.
+fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, origin: string,
+        borrow headers: [p::Header], borrow types: [p::Product]) -> string {
+    product: = id >= 0 && headers[id].result >= 0;
+    storage: = layout::frame(body.slots, product);
+    frame: = decimal(storage.bytes);
     mut text: = "";
     mut fail: = ".Lfail";
     if id < 0 {
@@ -114,17 +142,19 @@ fn emit_body(body: p::Body, windows: bool, id: i64, arity: i64, base: i64, sourc
     } else {
         fail = concat(fail, decimal(id));
         text = concat(".Lfn", concat(decimal(id), concat(":\n  subq $", concat(frame, ", %rsp\n"))));
-        for (mut j: = 0; j < arity; j = j + 1) {
-            text = concat(text, concat("  movq ", concat(argument(windows, j), ", ")));
-            text = concat(text, concat(position(j), "(%rsp)\n"));
+        if product {
+            text = concat(text, concat("  movq %r11, ", concat(decimal(storage.destination), "(%rsp)\n")));
         }
+        text = concat(text, receive(windows, headers[id].argument_words));
     }
     for (mut i: = 0; i < array_len(body.bindings); i = i + 1) {
         binding: = body.bindings[i];
         end: = binding.start + byte_len(binding.name);
         text = concat(text, concat("# rb local=", concat(decimal(i), " name-bytes=")));
         text = concat(text, concat(decimal(binding.start), concat("..", decimal(end))));
-        text = concat(text, concat(" rsp+", concat(position(i), concat(origin, "\n"))));
+        text = concat(text, concat(" rsp+", position(binding.slot)));
+        if binding.kind >= 0 { text = concat(text, concat(" type=", decimal(binding.kind))); }
+        text = concat(text, concat(origin, "\n"));
     }
     // Two modules can place their loops at the very same byte.
     mut suffix: = "";
@@ -156,13 +186,21 @@ fn emit_body(body: p::Body, windows: bool, id: i64, arity: i64, base: i64, sourc
                 errors = concat(errors, failure(concat("overflow", label), bytes, "division-overflow", fail));
             },
             p::Action::Call { id: target, first: first, count: argc } => {
-                for (mut j: = 0; j < argc; j = j + 1) {
-                    text = concat(text, load(p::Operand::Local { slot: first + j }, argument(windows, j)));
+                if argc > 4 || headers[target].result >= 0 {
+                    text = concat(text, concat("  leaq ", concat(position(first), "(%rsp), %r11\n")));
+                }
+                if argc <= 4 {
+                    for (mut j: = 0; j < argc; j = j + 1) {
+                        text = concat(text, load(p::Operand::Local { slot: first + j }, argument(windows, j)));
+                    }
                 }
                 text = concat(text, concat("  call .Lfn", concat(decimal(target), "\n")));
                 text = concat(text, concat("  testl %edx, %edx\n  jne ", concat(fail, "\n")));
             },
-            p::Action::Return {} => {
+            p::Action::Return { first: first } => {
+                if product {
+                    text = concat(text, send_result(first, types[headers[id].result].words, storage.destination));
+                }
                 text = concat(text, concat("  xorl %edx, %edx\n", restore(frame)));
             },
             p::Action::Store { slot: slot } => {
@@ -195,6 +233,27 @@ fn emit_body(body: p::Body, windows: bool, id: i64, arity: i64, base: i64, sourc
     return concat(text, errors);
 }
 
+fn type_name(kind: i64) -> string {
+    if kind == p::INT { return "i64"; }
+    if kind == p::BOOL { return "bool"; }
+    return decimal(kind);
+}
+
+fn type_map(borrow types: [p::Product]) -> string {
+    mut text: = "";
+    for (i: i64, t: p::Product in borrow types) {
+        text = concat(text, concat("# rb type=", concat(decimal(i), " file=")));
+        text = concat(text, concat(decimal(t.source + 1), concat(" byte=", decimal(t.name_at))));
+        text = concat(text, concat(" words=", concat(decimal(t.words), "\n")));
+        for (f: p::Field in borrow t.fields) {
+            text = concat(text, concat("# rb field=", concat(f.name, " byte=")));
+            text = concat(text, concat(decimal(f.at), concat(" offset=", decimal(8 * f.offset))));
+            text = concat(text, concat(" type=", concat(type_name(f.kind), "\n")));
+        }
+    }
+    return text;
+}
+
 pub fn emit(program: p::Program, windows: bool) -> string {
     if program.error != "" { return ""; }
     mut text: = "";
@@ -204,7 +263,8 @@ pub fn emit(program: p::Program, windows: bool) -> string {
         text = concat(text, concat(" target=", decimal(link.target + 1)));
         text = concat(text, concat(" source=", concat(program.files[link.target], "\n")));
     }
-    text = concat(text, emit_body(program.entry, windows, -1, 0, 0, 0, ""));
+    text = concat(text, type_map(borrow program.products));
+    text = concat(text, emit_body(program.entry, windows, -1, 0, 0, "", borrow program.headers, borrow program.products));
     mut base: = array_len(program.entry.code);
     for (i: i64, header: p::Header in borrow program.headers) {
         mut origin: = "";
@@ -214,7 +274,8 @@ pub fn emit(program: p::Program, windows: bool) -> string {
         end: = header.name_at + byte_len(header.name);
         text = concat(text, concat("# rb function=", concat(decimal(i), " name-bytes=")));
         text = concat(text, concat(decimal(header.name_at), concat("..", concat(decimal(end), concat(origin, "\n")))));
-        text = concat(text, emit_body(program.functions[i], windows, i, array_len(header.parameters), base, header.source, origin));
+        text = concat(text, emit_body(program.functions[i], windows, i, base, header.source, origin,
+            borrow program.headers, borrow program.products));
         base = base + array_len(program.functions[i].code);
     }
     return concat(text, rt::runtime(windows));

@@ -60,6 +60,7 @@ fn arithmetic(borrow code: [u8], at: i64, target: i64, input: m::Operand, op: is
 
 // Independently encode argument loads with Sashimi and locate the following call.
 fn call_at(borrow code: [u8], at: i64, first: i64, argc: i64, windows: bool) -> i64 {
+    if argc > 4 { return -1; }
     win: = [1u8, 2u8, 8u8, 9u8];
     sysv: = [7u8, 6u8, 2u8, 1u8];
     mut next: = at;
@@ -144,7 +145,7 @@ fn check(op: m::Instruction, borrow code: [u8], at: i64, target: i64, windows: b
         },
         m::Action::Multiply { input: input } => { return false; },
         m::Action::Divide { input: input } => { return false; },
-        m::Action::Return {} => { return false; },
+        m::Action::Return { first: first } => { return false; },
         m::Action::Call { id: id, first: first, count: argc } => {
             pos: = call_at(borrow code, at, first, argc, windows);
             return pos >= 0 && pos < array_len(code) && code[pos] == 232 && relative(borrow code, pos + 1, 4, target);
@@ -181,7 +182,7 @@ fn mutation(op: m::Instruction, borrow code: [u8], at: i64, target: i64, windows
         m::Action::PrintBool {} => { return at + 1; },
         m::Action::Multiply { input: input } => { return -1; },
         m::Action::Divide { input: input } => { return -1; },
-        m::Action::Return {} => { return -1; },
+        m::Action::Return { first: first } => { return -1; },
         m::Action::Call { id: id, first: first, count: argc } => {
             return call_at(borrow code, at, first, argc, windows) + 1;
         },
@@ -260,6 +261,7 @@ fn main() -> void {
     locals: = verify("locals", "locals-probe.bin", 52, 52, windows);
     calls: = verify("calls", "calls-probe.bin", 32, 32, windows);
     beacons: = verify("beacons", "beacons-probe.bin", 58, 48, windows);
-    if harbour == "" || locals == "" || calls == "" || beacons == "" { return; }
-    fs::write_new("bytes-ok.txt", concat(harbour, concat(locals, concat(calls, beacons))), 8192);
+    gates: = verify("gates", "gates-probe.bin", 63, 63, windows);
+    if gates == "" || harbour == "" || locals == "" || calls == "" || beacons == "" { return; }
+    fs::write_new("bytes-ok.txt", concat(harbour, concat(locals, concat(calls, concat(beacons, gates)))), 8192);
 }

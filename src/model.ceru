@@ -1,4 +1,19 @@
-pub type Binding { name: string, mutable: bool, start: i64, slot: i64, boolean: bool }
+// A nonnegative kind indexes Program.products. Two aliases for the
+// same definition resolve to the same index, even through a re-export.
+pub const INT: i64 = -1;
+pub const BOOL: i64 = -2;
+pub type Field { name: string, at: i64, type_at: i64, kind: i64, offset: i64 }
+pub type Product {
+    source: i64, exposed: bool, name: string, name_at: i64,
+    start: i64, end: i64, fields: [Field], words: i64
+}
+
+pub fn words(borrow products: [Product], kind: i64) -> i64 {
+    if kind < 0 { return 1; }
+    return products[kind].words;
+}
+
+pub type Binding { name: string, mutable: bool, start: i64, slot: i64, kind: i64 }
 
 pub enum Operand {
     Literal { value: i64 },
@@ -21,7 +36,7 @@ pub enum Action {
     Jump { test: Test, label: Label, site: i64 },
     Mark { label: Label, site: i64 },
     PrintBool,
-    Return,
+    Return { first: i64 },
     Print
 }
 
@@ -31,7 +46,7 @@ pub type Import { owner: i64, target: i64, alias: string, exposed: bool, at: i64
 
 pub type Header {
     source: i64, exposed: bool,
-    name: string, name_at: i64, parameters: [Binding], boolean: bool,
+    name: string, name_at: i64, parameters: [Binding], argument_words: i64, result: i64,
     start: i64, body: i64, end: i64
 }
 
@@ -40,7 +55,7 @@ pub type Body {
 }
 
 pub type Program {
-    entry: Body, headers: [Header], functions: [Body],
+    entry: Body, products: [Product], headers: [Header], functions: [Body],
     files: [string], imports: [Import], count: i64, error: string, origin: string, at: i64
 }
 
@@ -49,7 +64,7 @@ pub fn no_code() -> [Instruction] {
 }
 
 pub fn no_bindings() -> [Binding] {
-    return array_repeat::<Binding>(Binding { name: "", mutable: false, start: 0, slot: 0, boolean: false }, 0);
+    return array_repeat::<Binding>(Binding { name: "", mutable: false, start: 0, slot: 0, kind: INT }, 0);
 }
 
 pub fn empty_body() -> Body {

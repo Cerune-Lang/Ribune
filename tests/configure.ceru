@@ -53,7 +53,7 @@ fn main() -> void {
     builders: = concat(builder, concat(",", second));
     fs::write_new("compile.json", concat(prefix, concat(",", concat(builders, "]}"))), 32768);
     mut execute: = prefix;
-    names: = ["station", "mirror", "coast", "harbour", "limits", "full", "overflow", "underflow", "locals", "assign", "stack", "calls", "divzero", "divmin", "mulmax", "beacons", "decide", "guarded", "classify", "digits", "steps"];
+    names: = ["gates", "locks", "across", "priority", "stopfield", "swap", "falsebranch", "station", "mirror", "coast", "harbour", "limits", "full", "overflow", "underflow", "locals", "assign", "stack", "calls", "divzero", "divmin", "mulmax", "beacons", "decide", "guarded", "classify", "digits", "steps"];
     for (mut i: = 0; i < array_len(names); i = i + 1) {
         file: = concat(folder, concat("/", concat(names[i], suffix)));
         execute = concat(execute, concat(",", target(names[i], file, root)));
