@@ -67,20 +67,11 @@ jobs:
       - name: Record the sources seen by the released compiler
         run: cerune project check --manifest Cerune.toml --allow-read . --sources --json > target/release-sources.json
       - run: cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .
-      - name: Build Ribuné with the released Cerune compiler
-        run: >-
-          cerune project build native ribune --manifest Cerune.toml --allow-read .
-          --target ${{ matrix.triple }} --linker "${{ matrix.linker }}" -o stage1
-      - name: Verify the stage 1 compiler against its source and executable hashes
-        run: >-
-          cerune project release verify --manifest Cerune.toml --tests Cerune.test.toml
-          --release Cerune.release.toml --target ${{ matrix.triple }} --allow-read .
-          --build stage1 --receipt target/stage1-verification.json
       - id: compiler
         uses: actions/checkout@v7
         with:
           repository: Cerune-Lang/Cerune
-          ref: 4283e8c560cbd7980352623ddd89c5e2b6d009ab
+          ref: a61614f945ef8509b79c7f859961033de10b535e
           path: target/Cerune
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.98.0
@@ -97,12 +88,33 @@ jobs:
           ./target/bootstrap/release/cerune${{ matrix.suffix }} project build native ribune
           --manifest Cerune.toml --allow-read . --target ${{ matrix.triple }}
           --linker "${{ matrix.linker }}" -o target/stage1-dev
-      - name: Verify the second stage 1 build
+      - name: Verify stage 1 built by the development compiler
         run: >-
           ./target/bootstrap/release/cerune${{ matrix.suffix }} project release verify
           --manifest Cerune.toml --tests Cerune.test.toml --release Cerune.release.toml
           --target ${{ matrix.triple }} --allow-read . --build target/stage1-dev
           --receipt target/stage1-dev-verification.json
+      # The archive round trip temporarily holds two extra copies of the
+      # build. Finish it before creating the released compiler's build.
+      - name: Package, extract and run the development build of Ribuné
+        run: >-
+          ./target/bootstrap/release/cerune${{ matrix.suffix }} project release package
+          --receipt target/stage1-dev-verification.json --build target/stage1-dev
+          --archive target/ribune.tar.gz --json > target/stage1-distribution.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: distribution-${{ matrix.triple }}
+          path: target/stage1-distribution.json
+          if-no-files-found: error
+      - name: Build Ribuné with the released Cerune compiler
+        run: >-
+          cerune project build native ribune --manifest Cerune.toml --allow-read .
+          --target ${{ matrix.triple }} --linker "${{ matrix.linker }}" -o stage1
+      - name: Verify the stage 1 compiler against its source and executable hashes
+        run: >-
+          cerune project release verify --manifest Cerune.toml --tests Cerune.test.toml
+          --release Cerune.release.toml --target ${{ matrix.triple }} --allow-read .
+          --build stage1 --receipt target/stage1-verification.json
       - name: Register both stage 1 builds and the test executables
         run: >-
           cerune run tests/configure.ceru --file-root stage1 -- ${{ matrix.triple }}

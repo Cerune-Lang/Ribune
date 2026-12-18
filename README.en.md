@@ -274,17 +274,28 @@ The [verification plan](Cerune.release.toml) runs the parser suite, a loop, a mi
 cerune project release verify --manifest Cerune.toml --tests Cerune.test.toml --release Cerune.release.toml --target "$target" --allow-read . --build target/stage1 --receipt target/stage1-verification.json
 ```
 
-CI builds the same Ribuné sources twice, once with the [release](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.11.0) and once with a [pinned development compiler](https://github.com/Cerune-Lang/Cerune/tree/4283e8c560cbd7980352623ddd89c5e2b6d009ab). Both builds are stage 1.
+CI builds the same Ribuné sources twice, once with the [release](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.11.0) and once with a [pinned development compiler](https://github.com/Cerune-Lang/Cerune/tree/a61614f945ef8509b79c7f859961033de10b535e). Both builds are stage 1.
 
 | CI artifact | What to look for |
 | --- | --- |
 | `stage1-…-cerune-…` | The name includes the released kit version, kit SHA-256 and Ribuné commit. |
 | `stage1-…-dev-…` | The name includes the Cerune and Ribuné commits in that order. |
+| `distribution-…` | Verification report after packaging and extracting the development build. The archive stays on the runner. |
 | `compiler-inputs-…` | Both `project check --sources --json` reports. Compare the names and SHA-256 hashes under `sources.ribune.files` to identify changed inputs. |
 
 Each receipt's `candidate` records the input digest in `source_sha256`, the executable digest in `sha256` and the result in `observed`. The inputs include bundled standard modules. For example, the pinned compiler has an updated `std:string` that also imports `std:option`. This changes the combined digest even when every Ribuné file matches.
 
 In two local Windows builds with the same compiler, only `TimeDateStamp` in the PE header changed. Check the executable against the `sha256` in its own receipt. To compare compiler behavior, check the assembly and diagnostics produced for the same inputs.
+
+### Run the extracted compiler
+
+On Windows and Linux, CI packages and extracts stage 1 built with the pinned development compiler and runs `--check` again. Cerune v0.11.0 predates support for packaging large reports. Use the pinned development compiler above to repeat the [Cerune #600](https://github.com/Cerune-Lang/Cerune/issues/600) check.
+
+```sh
+cerune project release package --receipt target/stage1-verification.json --build target/stage1 --archive target/ribune.tar.gz --json
+```
+
+Build and verify with the development compiler as above, then supply a new archive name. Compare `candidate.sha256` with `extracted.executable_sha256` and look for `ribune-v1 checked instructions=13` in `extracted.observed.stdout`. CI frees the temporary packaging and extraction directories before starting the build with the released compiler.
 
 ## Trace an expression
 
