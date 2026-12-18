@@ -34,7 +34,11 @@ fn main() -> void {
         platform = "linux";
         suffix = "";
     } else if triple != "x86_64-pc-windows-msvc" { print("invalid target"); return; }
-    if root == "" || compiler == "" || folder == "" { print("invalid path"); return; }
+    dev: = path_arg(5);
+    if root == "" || compiler == "" || folder == "" || dev == "" || folder == dev {
+        print("expected separate stage 1 folders");
+        return;
+    }
     mut prefix: = concat("{\"schema\":\"cerune-process-v1\",\"platform\":\"", concat(platform, "\""));
     if platform == "linux" {
         supervisor: = path_arg(4);
@@ -45,7 +49,9 @@ fn main() -> void {
     prefix = concat(prefix, target("reference", compiler, root));
     bin: = concat(folder, "/program");
     builder: = target("stage1", concat(bin, suffix), root);
-    fs::write_new("compile.json", concat(prefix, concat(",", concat(builder, "]}"))), 32768);
+    second: = target("development", concat(dev, concat("/program", suffix)), root);
+    builders: = concat(builder, concat(",", second));
+    fs::write_new("compile.json", concat(prefix, concat(",", concat(builders, "]}"))), 32768);
     mut execute: = prefix;
     names: = ["harbour", "limits", "full", "overflow", "underflow", "locals", "assign", "layout", "calls", "divzero", "divmin", "mulmax", "beacons", "decide", "guarded", "classify", "width", "steps"];
     for (mut i: = 0; i < array_len(names); i = i + 1) {

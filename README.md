@@ -16,15 +16,16 @@ print(9 - 12);
 ```
 
 ```text
-Rust 版 Cerune v0.11.0 ── project build native ──▶ Ribuné（第1世代）
-                                                     │
-input.ceru ──▶ 式と文を読む ──▶ x86-64 命令を選ぶ ──▶ program.s
-                                                     │ Clang で組立て・リンク
-                                                     ▼
-                                                実行結果 17, -3
+Cerune v0.11.0 ──▶ Ribuné A ──┐
+                               ├─ 同じ input.ceru から作った program.s を照合
+Cerune 開発版 ───▶ Ribuné B ──┘
+                               ↓
+                         Clang で組立て・リンク
+                               ↓
+                          実行結果 17, -3
 ```
 
-最初のビルドには Rust 版 Cerune の配布版または開発版を使います。生成した Ribuné が式の読取りから命令の選択までを行います。自分自身のソースをコンパイルする第2世代の検証は今後の課題です。
+手元ではどちらか一方の Cerune で `project build native` を実行すると、第1世代の Ribuné を作れます。CI は両方を作り、Ribuné が式を読んで選んだ命令を照合します。第1世代が自身のソースから第2世代を作るのは今後の課題です。
 
 ## 動かす
 
@@ -141,7 +142,7 @@ while の continue ─────────────▶ 条件
 | --- | --- |
 | [パーサーのテスト](tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` で命令数・位置・エラーを4経路で照合 |
 | [実行先の登録](tests/configure.ceru) | 生成と実行に必要なコマンド、作業場所、時間と出力量の上限を指定 |
-| [命令の比較](tests/compile.ceru) | Native・HIR・MIR・SSA・VM で **Ribuné 自身**を動かす。同一ターゲットで出力したアセンブリの全文、入力や生成サイズを理由に拒否する49例、上書き拒否を確認 |
+| [命令の比較](tests/compile.ceru) | 配布版と開発版の Cerune から作った2つの Native 版 Ribuné と、配布版の HIR・MIR・SSA・VM に同じ入力を渡します。18本のアセンブリ全文、49例の拒否理由と位置、既存ファイルへの上書き拒否を確認します。 |
 | Clang | Native 版 Ribuné が出力した命令を組み立ててリンク。今後の Cerune 製ツールと比較する基準 |
 | [実行の比較](tests/execute.ceru) | 18本の実行ファイルを起動。Rust 版 Cerune の通常実行と期待値の両方に対し、出力・終了状態・停止理由・位置を照合 |
 
@@ -155,7 +156,17 @@ while の continue ─────────────▶ 条件
 cerune project release verify --manifest Cerune.toml --tests Cerune.test.toml --release Cerune.release.toml --target "$target" --allow-read . --build target/stage1 --receipt target/stage1-verification.json
 ```
 
-CI の `stage1-…` には対象、Cerune の版、配布キットの SHA-256、検証した Git コミットが順に入ります。中の JSON の `candidate` で、`source_sha256` が Ribuné のソース、`sha256` が実行ファイル、`observed` が実行結果です。OS ごとにビルドした実行ファイルを、それぞれの記録と照合できます。
+CI では [配布版](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.11.0)と[開発版](https://github.com/Cerune-Lang/Cerune/tree/d1878e0710b6f2d6ca9b507ff7f7d16224e78568)から、同じ Ribuné のソースをそれぞれビルドします。どちらも第1世代です。
+
+| CI の成果物 | 読み方 |
+| --- | --- |
+| `stage1-…-cerune-…` | 配布キットの版と SHA-256、Ribuné のコミットを名前に含みます。 |
+| `stage1-…-dev-…` | ビルドに使った Cerune と Ribuné のコミットを順に示します。 |
+| `compiler-inputs-…` | 両方の `project check --sources --json` を収録します。`sources.ribune.files` の名前と SHA-256 を比べると、どの入力が変わったか分かります。 |
+
+各検証記録の `candidate` には、入力一式の `source_sha256`、実行ファイルの `sha256`、実行結果の `observed` が入ります。入力にはコンパイラ同梱の標準モジュールも含まれます。例えば今回の開発版では `std:string` が更新され、`std:option` も読み込むため、Ribuné の各ファイルが一致しても入力全体のハッシュ値が変わります。
+
+Windows で同じコンパイラを使って2回ビルドしたところ、PE ヘッダーの `TimeDateStamp` だけが変わりました。実行ファイルを照合するときは、そのビルドの検証記録にある `sha256` を使います。コンパイラの動作は、同じ入力から生成したアセンブリと診断で比べます。
 
 ## ソース位置をたどる
 
@@ -169,7 +180,7 @@ CI の `stage1-…` には対象、Cerune の版、配布キットの SHA-256、
 
 ## 機械語から元の式をたどる
 
-[検証用プロジェクト](Cerune.bytes.toml) では、港の例の7命令、変数13個を使う試験の52命令、関数を呼ぶ例のトップレベル32命令、灯りの例の48命令（位置を示すラベル10個を除く）を [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/2e2db1f4250f64ed2d13a9c16bec3109e9bf25b9) と [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/05762cedfa37a1c550d732c2ab67402fcac12676) の Cerune 製ライブラリで照合します。CI の `instruction-offsets-…` にある表から、同じ式を2つのOS向けにコンパイルした結果を見てみましょう。
+[検証用プロジェクト](Cerune.bytes.toml) では、港の例の7命令、変数13個を使う試験の52命令、関数を呼ぶ例のトップレベル32命令、灯りの例の48命令（位置を示すラベル10個を除く）を [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/a4dc3afb87a97be4180cdd45ca58d7523eeee051) と [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/8815585fb10ef1ca5f86157c80e7dbe21a3ba0ec) の Cerune 製ライブラリで照合します。CI の `instruction-offsets-…` にある表から、同じ式を2つのOS向けにコンパイルした結果を見てみましょう。
 
 ```text
 対象       ソースの範囲   式        main からの位置   桁あふれ時の移動先
@@ -183,7 +194,7 @@ Windows     40..46       15 + 5         54                145
 2. [照合プログラム](tests/bytes.ceru) が元の式を読み、Sashimi で即値、変数の読書き、引数レジスタへの転送、加減算、比較の機械語を作り、Symnexa で分岐と呼出しの変位を計算します。短い分岐は符号付き8ビットに収まることも調べます。
 3. 139命令を一つずつ選び、コピーの1バイトを変更します。変数の保存先は `rsp+120` と `rsp+128` で変位が1バイトから4バイトに切り替わるところも調べます。すべての変更を検出したときだけ `bytes-ok.txt` に表を保存します。
 
-この検査だけが両ライブラリを使います。[CI](.github/workflows/native.yml) は上記コミットから `target/Sashimi` と `target/Symnexa` に設定と Cerune ソースを取得します。[Cerune.lock](Cerune.lock) はソースの改行も含めて SHA-256 を照合します。手元で展開するときも、`git -c core.autocrlf=false archive` などで Git に記録された LF を保ってください。OS ごとの入出力は実行結果で確かめます。
+この検査は開発版で実行します。`std:bytes::read_le` で命令と飛び先の位置を各4バイトずつ読みます。[CI](.github/workflows/native.yml) は上記コミットから `target/Sashimi` と `target/Symnexa` に設定と Cerune ソースを取得します。[Cerune.lock](Cerune.lock) はソースの改行も含めて SHA-256 を照合します。手元で展開するときも、`git -c core.autocrlf=false archive` などで Git に記録された LF を保ってください。OS ごとの入出力は実行結果で確かめます。
 
 ## 初版の範囲と次の段階
 
