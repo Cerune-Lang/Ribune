@@ -1,6 +1,7 @@
 import "ir.ceru" as ir;
 import "products.ceru" as products;
 import "lex.ceru" as lex;
+import "tokens.ceru" as tokens;
 import "model.ceru" as m;
 
 pub type Index { headers: [m::Header], error: string, at: i64 }
@@ -21,25 +22,25 @@ pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import],
     mut pos: = from;
     while pos < byte_len(text) {
         start: = pos;
-        mut keyword: = lex::word(text, pos);
+        mut keyword: = tokens::word(text, pos);
         exposed: = keyword == "pub";
         if exposed {
             pos = lex::skip(text, pos + 3);
-            keyword = lex::word(text, pos);
+            keyword = tokens::word(text, pos);
             if keyword == "import" { return fail("late-import", pos); }
             if keyword != "fn" && keyword != "type" && keyword != "enum" { return fail("expected-function", pos); }
         }
         if keyword != "fn" {
             if keyword == "import" { return fail("late-import", pos); }
             if source != 0 && keyword != "type" && keyword != "enum" { return fail("module-statement", pos); }
-            pos = lex::skip(text, lex::scan(text, pos, false) + 1);
+            pos = lex::skip(text, tokens::scan(text, pos, false) + 1);
             continue;
         }
         if array_len(headers) >= 128 { return fail("instruction-limit", start); }
         name_at: = lex::skip(text, pos + 2);
-        name: = lex::word(text, name_at);
-        if !lex::identifier(name) { return fail("expected-name", name_at); }
-        if name == "byte_len" { return fail("reserved-function", name_at); }
+        name: = tokens::word(text, name_at);
+        if !tokens::identifier(name) { return fail("expected-name", name_at); }
+        if name == "byte_len" || name == "u8" || name == "i64" { return fail("reserved-function", name_at); }
         if name == "main" && source == 0 { return fail("explicit-main-unsupported", name_at); }
         if m::import_id(borrow imports, source, name) >= 0 { return fail("alias-conflict", name_at); }
         if m::function_id(borrow headers, source, name) >= 0 { return fail("duplicate-function", name_at); }
@@ -51,8 +52,8 @@ pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import],
         if lex::peek(text, pos) != 41 {
             while true {
                 if array_len(parameters) == 4 { return fail("parameter-limit", pos); }
-                arg: = lex::word(text, pos);
-                if !lex::identifier(arg) { return fail("expected-name", pos); }
+                arg: = tokens::word(text, pos);
+                if !tokens::identifier(arg) { return fail("expected-name", pos); }
                 if m::import_id(borrow imports, source, arg) >= 0 { return fail("alias-conflict", pos); }
                 if m::lookup(borrow parameters, arg) >= 0 { return fail("duplicate-parameter", pos); }
                 arg_at: = pos;
@@ -81,7 +82,7 @@ pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import],
         pos = result.at;
         if lex::peek(text, pos) != 123 { return fail("expected-function-body", pos); }
         body: = lex::skip(text, pos + 1);
-        end: = lex::scan(text, body, true);
+        end: = tokens::scan(text, body, true);
         if end == byte_len(text) { return fail("expected-close-brace", end); }
         headers = array_append(headers, m::Header {
             source: source, exposed: exposed, name: name, name_at: name_at, parameters: parameters,

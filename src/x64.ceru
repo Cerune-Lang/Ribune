@@ -62,10 +62,16 @@ fn failure(label: string, bytes: string, reason: string, fail: string) -> string
 
 fn position(slot: i64) -> string { return decimal(layout::slot_offset(slot)); }
 
+fn immediate(value: i64) -> string {
+    if value == -9223372036854775808 { return "-9223372036854775808"; }
+    if value < 0 { return concat("-", decimal(-value)); }
+    return decimal(value);
+}
+
 fn load(input: ir::Operand, register: string) -> string {
     match input {
         ir::Operand::Literal { value: value } => {
-            return concat("  movabsq $", concat(decimal(value), concat(", ", concat(register, "\n"))));
+            return concat("  movabsq $", concat(immediate(value), concat(", ", concat(register, "\n"))));
         },
         ir::Operand::Local { slot: slot } => {
             return concat("  movq ", concat(position(slot), concat("(%rsp), ", concat(register, "\n"))));
@@ -251,6 +257,26 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
                 data = concat(data, text_data(value, label));
             },
             ir::Action::ByteLen {} => { text = concat(text, "  movq (%rax), %rax\n"); },
+            ir::Action::ByteAt { slot: slot } => {
+                // Unsigned comparison also rejects negative indices. Only read a
+                // payload byte if the index is strictly below the stored length.
+                text = concat(text, load(ir::Operand::Local { slot: slot }, "%r10"));
+                text = concat(text, concat("  cmpq (%r10), %rax\n  jae .Lmissing", label));
+                text = concat(text, concat("\n  movzbq 8(%r10,%rax), %rax\n  jmp .Lread", label));
+                text = concat(text, concat("\n.Lmissing", concat(label, ":\n  movq $-1, %rax\n.Lread")));
+                text = concat(text, concat(label, ":\n"));
+            },
+            ir::Action::ToByte { arithmetic: arithmetic } => {
+                mut reason: = "integer-conversion-out-of-range";
+                if arithmetic { reason = "integer-overflow"; }
+                text = concat(text, concat("  cmpq $255, %rax\n  ja .Lbyte", concat(label, "\n")));
+                errors = concat(errors, failure(concat("byte", label), bytes, reason, fail));
+            },
+            ir::Action::Widen {} => { text = concat(text, "  movzbq %al, %rax\n"); },
+            ir::Action::Negate {} => {
+                text = concat(text, concat("  negq %rax\n  jo .Loverflow", concat(label, "\n")));
+                errors = concat(errors, failure(concat("overflow", label), bytes, "integer-overflow", fail));
+            },
             ir::Action::TextEqual { input: input, invert: invert } => {
                 text = concat(text, load(input, "%r10"));
                 text = concat(text, "  call rb_text_equal\n");
@@ -285,6 +311,7 @@ fn type_name(kind: i64) -> string {
     if kind == p::INT { return "i64"; }
     if kind == p::BOOL { return "bool"; }
     if kind == p::TEXT { return "string"; }
+    if kind == p::BYTE { return "u8"; }
     return decimal(kind);
 }
 

@@ -1,7 +1,3 @@
-import "ascii.ceru" as ascii;
-import "literal.ceru" as literal;
-import "std:string" as str;
-
 // Positions refer to UTF-8 bytes in the original input.
 pub fn peek(text: string, at: i64) -> i64 {
     if at >= byte_len(text) { return -1; }
@@ -10,7 +6,7 @@ pub fn peek(text: string, at: i64) -> i64 {
 
 // At a slash, return the first byte after a comment. A division stays at
 // its original position. Only an unfinished block reaches EOF with depth > 0.
-fn comment_end(text: string, at: i64) -> i64 {
+pub fn comment_end(text: string, at: i64) -> i64 {
     next: = peek(text, at + 1);
     mut pos: = at + 2;
     if next == 47 {
@@ -35,31 +31,6 @@ fn comment_end(text: string, at: i64) -> i64 {
     return -1;
 }
 
-// Validate quotes and comments before looking for the ends of function bodies.
-pub type Issue { at: i64, error: string }
-
-pub fn inspect(text: string) -> Issue {
-    mut pos: = 0;
-    while pos < byte_len(text) {
-        if text[pos] == 34u8 {
-            quoted: = literal::read(text, pos, false);
-            if quoted.error != "" { return Issue { at: quoted.at, error: quoted.error }; }
-            pos = quoted.at;
-            continue;
-        }
-        if text[pos] == 47u8 {
-            end: = comment_end(text, pos);
-            if end < 0 { return Issue { at: pos, error: "unterminated-block-comment" }; }
-            if end > pos {
-                pos = end;
-                continue;
-            }
-        }
-        pos = pos + 1;
-    }
-    return Issue { at: pos, error: "" };
-}
-
 pub fn skip(text: string, from: i64) -> i64 {
     mut pos: = from;
     while pos < byte_len(text) {
@@ -73,56 +44,6 @@ pub fn skip(text: string, from: i64) -> i64 {
         } else {
             break;
         }
-    }
-    return pos;
-}
-
-pub fn word(text: string, at: i64) -> string {
-    if !ascii::initial(peek(text, at)) { return ""; }
-    mut end: = at + 1;
-    while ascii::initial(peek(text, end)) || ascii::digit(peek(text, end)) { end = end + 1; }
-    mut bytes: = array_repeat::<u8>(0u8, end - at);
-    for (mut i: = at; i < end; i = i + 1) { bytes[i - at] = text[i]; }
-    return str::from_utf8(bytes);
-}
-
-// Like Cerune, treat "let" as an identifier except before a binding name or mut.
-pub fn identifier(name: string) -> bool {
-    if name == "" { return false; }
-    for (reserved: string in [
-        "type", "fn", "import", "as", "pub", "const", "enum", "match", "return", "void",
-        "print", "flush", "mut", "if", "else", "while", "for", "in", "break", "continue",
-        "true", "false"
-    ]) {
-        if name == reserved { return false; }
-    }
-    return true;
-}
-
-// At a function body, return the matching brace. At the top level,
-// skip one statement or one balanced block. Ignore braces in comments.
-pub fn scan(text: string, from: i64, body: bool) -> i64 {
-    mut pos: = from;
-    mut braces: = 0;
-    mut parens: = 0;
-    while pos < byte_len(text) {
-        c: = peek(text, pos);
-        if c == 34 {
-            quoted: = literal::read(text, pos, false);
-            if quoted.error != "" { return byte_len(text); }
-            pos = skip(text, quoted.at);
-            continue;
-        }
-        if c == 40 { parens = parens + 1; }
-        if c == 41 { parens = parens - 1; }
-        if c == 123 { braces = braces + 1; }
-        if c == 125 {
-            if braces == 0 { return pos; }
-            braces = braces - 1;
-            if !body && braces == 0 && parens == 0 { return pos; }
-        }
-        if !body && braces == 0 && parens == 0 && c == 59 { return pos; }
-        pos = skip(text, pos + 1);
     }
     return pos;
 }
