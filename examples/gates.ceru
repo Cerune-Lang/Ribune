@@ -1,0 +1,20 @@
+// Both gates start with their lamps lit. Replacing the west gate must
+// leave the previous reading available to the operator.
+type Gate { level: i64, lit: bool }
+type Pair { west: Gate, east: Gate }
+
+mut now: Pair = Pair {
+    east: Gate { lit: true, level: 8 },
+    west: Gate { level: 2, lit: true },
+};
+previous: = now;
+now = Pair {
+    ..now,
+    west: Gate { ..now.west, level: now.west.level + 3, lit: false },
+};
+
+print(previous.west.level);
+print(previous.west.lit);
+print(now.west.level);
+print(now.west.lit);
+print(now.east.level);

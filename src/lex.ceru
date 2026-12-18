@@ -90,3 +90,25 @@ pub fn identifier(name: string) -> bool {
     }
     return true;
 }
+
+// At a function body, return the matching brace. At the top level,
+// skip one statement or one balanced block. Ignore braces in comments.
+pub fn scan(text: string, from: i64, body: bool) -> i64 {
+    mut pos: = from;
+    mut braces: = 0;
+    mut parens: = 0;
+    while pos < byte_len(text) {
+        c: = peek(text, pos);
+        if c == 40 { parens = parens + 1; }
+        if c == 41 { parens = parens - 1; }
+        if c == 123 { braces = braces + 1; }
+        if c == 125 {
+            if braces == 0 { return pos; }
+            braces = braces - 1;
+            if !body && braces == 0 && parens == 0 { return pos; }
+        }
+        if !body && braces == 0 && parens == 0 && c == 59 { return pos; }
+        pos = skip(text, pos + 1);
+    }
+    return pos;
+}

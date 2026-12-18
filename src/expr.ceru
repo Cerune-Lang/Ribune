@@ -1,3 +1,5 @@
+import "modules.ceru" as modules;
+import "products.ceru" as products;
 import "ascii.ceru" as ascii;
 import "lex.ceru" as lex;
 import "model.ceru" as m;
@@ -6,12 +8,12 @@ import "model.ceru" as m;
 // For a plain operand the caller can use input directly in a binary operation.
 pub type Expr {
     code: [m::Instruction], at: i64, slots: i64,
-    plain: bool, boolean: bool, input: m::Operand, error: string
+    plain: bool, kind: i64, first: i64, input: m::Operand, error: string
 }
 
 fn fail(reason: string, at: i64) -> Expr {
     return Expr { code: m::no_code(), at: at, slots: 0,
-        plain: false, boolean: false, input: m::Operand::Literal { value: 0 }, error: reason };
+        plain: false, kind: m::INT, first: 0, input: m::Operand::Literal { value: 0 }, error: reason };
 }
 
 fn operator_at(text: string, at: i64) -> string {
@@ -65,14 +67,147 @@ fn save(slot: i64, start: i64, end: i64) -> m::Instruction {
     return op(m::Action::Store { slot: slot }, start, end);
 }
 
+// Scalars finish in rax. A product occupies consecutive slots beginning at
+// first. Copy toward lower addresses, including a projection of a temporary.
+pub fn store(part: Expr, dest: i64, words: i64, start: i64, end: i64) -> [m::Instruction] {
+    if part.kind < 0 { return array_append(part.code, save(dest, start, end)); }
+    if part.first == dest && array_len(part.code) > 0 { return part.code; }
+    mut code: = part.code;
+    for (mut i: = 0; i < words; i = i + 1) {
+        input: = m::Operand::Local { slot: part.first + i };
+        code = array_append(code, op(m::Action::Load { input: input }, start, end));
+        code = array_append(code, save(dest + i, start, end));
+        if array_len(code) > 256 { break; }
+    }
+    return code;
+}
+
+// Reserve the full value while evaluating the fields. Calls in a later
+// initializer must preserve both earlier fields and the old binding.
+fn construct(text: string, start: i64, open: i64, kind: i64, borrow bindings: [m::Binding],
+        borrow headers: [m::Header], source: i64, borrow imports: [m::Import],
+        borrow types: [m::Product], scratch: i64, depth: i64) -> Expr {
+    mut pos: = lex::skip(text, open + 1);
+    if lex::peek(text, pos) == 125 { return fail("empty-constructor", open); }
+    fields: = types[kind].fields;
+    mut set: = array_repeat::<bool>(false, array_len(fields));
+    mut code: = m::no_code();
+    next: = scratch + types[kind].words;
+    if next > 256 { return fail("frame-limit", start); }
+    mut slots: = next;
+    base: = lex::peek(text, pos) == 46 && lex::peek(text, pos + 1) == 46;
+    if base {
+        pos = lex::skip(text, pos + 2);
+        item: = parse(text, pos, borrow bindings, borrow headers, source, borrow imports, borrow types,
+            1, next, depth + 1, true);
+        if item.error != "" { return item; }
+        if item.kind != kind { return fail("update-type", pos); }
+        code = store(item, scratch, types[kind].words, pos, item.at);
+        if array_len(code) > 256 { return fail("instruction-limit", pos); }
+        if slots < item.slots { slots = item.slots; }
+        pos = lex::skip(text, item.at);
+        if lex::peek(text, pos) == 44 { pos = lex::skip(text, pos + 1); }
+        else if lex::peek(text, pos) != 125 { return fail("expected-comma", pos); }
+    }
+    while lex::peek(text, pos) != 125 {
+        at: = pos;
+        name: = lex::word(text, pos);
+        if !lex::identifier(name) { return fail("expected-field", pos); }
+        id: = products::field(borrow fields, name);
+        if id < 0 { return fail("unknown-field", pos); }
+        if set[id] { return fail("duplicate-field", pos); }
+        set[id] = true;
+        pos = lex::skip(text, pos + byte_len(name));
+        if lex::peek(text, pos) != 58 { return fail("expected-colon", pos); }
+        pos = lex::skip(text, pos + 1);
+        item: = parse(text, pos, borrow bindings, borrow headers, source, borrow imports, borrow types,
+            1, next, depth + 1, true);
+        if item.error != "" { return item; }
+        f: = fields[id];
+        if item.kind != f.kind { return fail("field-type", pos); }
+        saved: = store(item, scratch + f.offset, m::words(borrow types, f.kind), at, item.at);
+        if array_len(code) + array_len(saved) > 256 { return fail("instruction-limit", pos); }
+        for (inst: m::Instruction in borrow saved) { code = array_append(code, inst); }
+        if slots < item.slots { slots = item.slots; }
+        pos = lex::skip(text, item.at);
+        if lex::peek(text, pos) == 125 { break; }
+        if lex::peek(text, pos) != 44 { return fail("expected-comma", pos); }
+        pos = lex::skip(text, pos + 1);
+    }
+    if !base {
+        for (present: bool in borrow set) {
+            if !present { return fail("missing-field", start); }
+        }
+    }
+    return Expr { code: code, at: pos + 1, slots: slots, plain: false, kind: kind, first: scratch,
+        input: m::Operand::Literal { value: 0 }, error: "" };
+}
+
+fn apply(text: string, start: i64, open: i64, path: modules::Name, borrow bindings: [m::Binding],
+        borrow headers: [m::Header], source: i64, borrow imports: [m::Import],
+        borrow types: [m::Product], scratch: i64, depth: i64) -> Expr {
+    if lex::peek(text, open) == 123 {
+        ref: = products::identify(path, source, borrow types);
+        if ref.error != "" { return fail(ref.error, start); }
+        if ref.kind < 0 { return fail("expected-product", path.at); }
+        return construct(text, start, open, ref.kind, borrow bindings, borrow headers, source,
+            borrow imports, borrow types, scratch, depth);
+    }
+    return call(text, start, open, path, borrow bindings, borrow headers, source,
+        borrow imports, borrow types, scratch, depth);
+}
+
+fn call(text: string, start: i64, open: i64, path: modules::Name, borrow bindings: [m::Binding],
+        borrow headers: [m::Header], source: i64, borrow imports: [m::Import],
+        borrow types: [m::Product], scratch: i64, depth: i64) -> Expr {
+    id: = m::function_id(borrow headers, path.source, path.name);
+    if id < 0 { return fail("unknown-function", path.at); }
+    if path.source != source && !headers[id].exposed { return fail("private-function", path.at); }
+    kind: = headers[id].result;
+    mut code: = m::no_code();
+    mut slots: = scratch;
+    mut pos: = lex::skip(text, open + 1);
+    argc: = array_len(headers[id].parameters);
+    for (mut i: = 0; i < argc; i = i + 1) {
+        if i > 0 {
+            if lex::peek(text, pos) != 44 { return fail("argument-count", pos); }
+            pos = lex::skip(text, pos + 1);
+        }
+        if lex::peek(text, pos) == 41 { return fail("argument-count", pos); }
+        param: = headers[id].parameters[i];
+        dest: = scratch + param.slot;
+        arg: = parse(text, pos, borrow bindings, borrow headers, source, borrow imports,
+            borrow types, 1, dest, depth + 1, true);
+        if arg.error != "" { return arg; }
+        if arg.kind != param.kind { return fail("argument-type", pos); }
+        saved: = store(arg, dest, m::words(borrow types, arg.kind), pos, arg.at);
+        if array_len(code) + array_len(saved) + 1 > 256 { return fail("instruction-limit", pos); }
+        for (item: m::Instruction in borrow saved) { code = array_append(code, item); }
+        if slots < arg.slots { slots = arg.slots; }
+        pos = lex::skip(text, arg.at);
+    }
+    if lex::peek(text, pos) != 41 { return fail("argument-count", pos); }
+    pos = pos + 1;
+    // Once the callee has copied the last argument, the result may reuse
+    // the same words. Reserve whichever area is larger.
+    words: = headers[id].argument_words;
+    if slots < scratch + words { slots = scratch + words; }
+    if kind >= 0 && slots < scratch + types[kind].words { slots = scratch + types[kind].words; }
+    code = array_append(code, op(m::Action::Call { id: id, first: scratch, count: words }, start, pos));
+    return Expr { code: code, at: pos, slots: slots, plain: false, kind: kind, first: scratch,
+        input: m::Operand::Literal { value: 0 }, error: "" };
+}
+
 pub fn parse(text: string, start: i64, borrow bindings: [m::Binding], borrow headers: [m::Header],
-        source: i64, borrow imports: [m::Import], minimum: i64, scratch: i64, depth: i64) -> Expr {
+        source: i64, borrow imports: [m::Import], borrow types: [m::Product],
+        minimum: i64, scratch: i64, depth: i64, allow_construct: bool) -> Expr {
     if depth > 24 { return fail("expression-depth", start); }
     mut code: = m::no_code();
     mut pos: = start;
     mut slots: = scratch;
     mut plain: = true;
-    mut boolean: = false;
+    mut kind: = m::INT;
+    mut first: = scratch;
     mut input: m::Operand = m::Operand::Literal { value: 0 };
     if ascii::digit(lex::peek(text, pos)) {
         mut value: = 0;
@@ -86,127 +221,136 @@ pub fn parse(text: string, start: i64, borrow bindings: [m::Binding], borrow hea
         }
         input = m::Operand::Literal { value: value };
     } else if lex::peek(text, pos) == 33 {
-        item: = parse(text, lex::skip(text, pos + 1), borrow bindings, borrow headers, source, borrow imports, 7, scratch, depth + 1);
+        item: = parse(text, lex::skip(text, pos + 1), borrow bindings, borrow headers, source, borrow imports, borrow types, 7, scratch, depth + 1, allow_construct);
         if item.error != "" { return item; }
-        if !item.boolean { return fail("expected-bool", pos); }
+        if item.kind != m::BOOL { return fail("expected-bool", pos); }
         if array_len(item.code) >= 256 { return fail("instruction-limit", pos); }
-        boolean = true;
+        kind = m::BOOL;
         plain = false;
         slots = item.slots;
         pos = item.at;
         code = array_append(item.code, op(m::Action::Compare { relation: m::Relation::Equal {}, input: input }, start, pos));
     } else if lex::peek(text, pos) == 40 {
-        inner: = parse(text, lex::skip(text, pos + 1), borrow bindings, borrow headers, source, borrow imports, 1, scratch, depth + 1);
+        inner: = parse(text, lex::skip(text, pos + 1), borrow bindings, borrow headers, source, borrow imports, borrow types, 1, scratch, depth + 1, true);
         if inner.error != "" { return inner; }
         pos = lex::skip(text, inner.at);
         if lex::peek(text, pos) != 41 { return fail("expected-close-paren", pos); }
         pos = pos + 1;
-        boolean = inner.boolean;
+        kind = inner.kind;
+        first = inner.first;
         plain = inner.plain;
         input = inner.input;
         slots = inner.slots;
         code = inner.code;
         // Cerune extends the root expression span to include its parentheses.
         last: = array_len(code) - 1;
-        code[last] = op(code[last].action, start, pos);
+        if kind < 0 { code[last] = op(code[last].action, start, pos); }
     } else {
-        mut name: = lex::word(text, pos);
-        if name != "true" && name != "false" && !lex::identifier(name) { return fail("expected-operand", pos); }
-        pos = pos + byte_len(name);
-        mut open: = lex::skip(text, pos);
-        mut owner: = source;
-        mut name_at: = start;
-        while lex::peek(text, open) == 58 && lex::peek(text, open + 1) == 58 {
-            link: = m::import_id(borrow imports, owner, name);
-            if link < 0 { return fail("unknown-alias", name_at); }
-            if owner != source && !imports[link].exposed { return fail("private-alias", name_at); }
-            owner = imports[link].target;
-            name_at = lex::skip(text, open + 2);
-            name = lex::word(text, name_at);
-            if !lex::identifier(name) { return fail("expected-name", name_at); }
-            pos = name_at + byte_len(name);
-            open = lex::skip(text, pos);
-        }
-        if owner != source && lex::peek(text, open) != 40 { return fail("expected-open-paren", open); }
-        if name == "true" || name == "false" {
-            boolean = true;
-            if name == "true" { input = m::Operand::Literal { value: 1 }; }
-        } else if lex::peek(text, open) != 40 {
-            local: = m::lookup(borrow bindings, name);
-            if local < 0 { return fail("unknown-binding", start); }
-            boolean = bindings[local].boolean;
-            input = m::Operand::Local { slot: bindings[local].slot };
+        token: = lex::word(text, pos);
+        if token == "true" || token == "false" {
+            kind = m::BOOL;
+            pos = pos + byte_len(token);
+            if token == "true" { input = m::Operand::Literal { value: 1 }; }
         } else {
-            id: = m::function_id(borrow headers, owner, name);
-            if id < 0 { return fail("unknown-function", name_at); }
-            if owner != source && !headers[id].exposed { return fail("private-function", name_at); }
-            plain = false;
-            boolean = headers[id].boolean;
-            pos = lex::skip(text, open + 1);
-            argc: = array_len(headers[id].parameters);
-            for (mut i: = 0; i < argc; i = i + 1) {
-                if i > 0 {
-                    if lex::peek(text, pos) != 44 { return fail("argument-count", pos); }
-                    pos = lex::skip(text, pos + 1);
-                }
-                if lex::peek(text, pos) == 41 { return fail("argument-count", pos); }
-                // Keep earlier arguments live across calls in the next argument.
-                arg: = parse(text, pos, borrow bindings, borrow headers, source, borrow imports, 1, scratch + i, depth + 1);
-                if arg.error != "" { return arg; }
-                if arg.boolean != headers[id].parameters[i].boolean { return fail("argument-type", pos); }
-                if array_len(code) + array_len(arg.code) + 2 > 256 { return fail("instruction-limit", pos); }
-                for (item: m::Instruction in borrow arg.code) { code = array_append(code, item); }
-                code = array_append(code, save(scratch + i, pos, arg.at));
-                if slots < arg.slots { slots = arg.slots; }
-                if slots <= scratch + i { slots = scratch + i + 1; }
-                pos = lex::skip(text, arg.at);
+            if !lex::identifier(token) { return fail("expected-operand", pos); }
+            path: = modules::resolve(text, pos, source, borrow imports);
+            if path.error != "" { return fail(path.error, path.at); }
+            pos = path.at + byte_len(path.name);
+            open: = lex::skip(text, pos);
+            if lex::peek(text, open) == 40 || (allow_construct && lex::peek(text, open) == 123) {
+                value: = apply(text, start, open, path, borrow bindings, borrow headers, source,
+                    borrow imports, borrow types, scratch, depth);
+                if value.error != "" { return value; }
+                code = value.code;
+                pos = value.at;
+                kind = value.kind;
+                plain = false;
+                slots = value.slots;
+            } else {
+                if path.source != source { return fail("expected-open-paren", open); }
+                local: = m::lookup(borrow bindings, path.name);
+                if local < 0 { return fail("unknown-binding", start); }
+                kind = bindings[local].kind;
+                first = bindings[local].slot;
+                input = m::Operand::Local { slot: first };
+                plain = kind < 0;
             }
-            if lex::peek(text, pos) != 41 { return fail("argument-count", pos); }
-            pos = pos + 1;
-            code = array_append(code, op(m::Action::Call { id: id, first: scratch, count: argc }, start, pos));
+        }
+    }
+    while lex::peek(text, lex::skip(text, pos)) == 46 {
+        at: = lex::skip(text, lex::skip(text, pos) + 1);
+        name: = lex::word(text, at);
+        if !lex::identifier(name) { return fail("expected-field", at); }
+        if kind < 0 { return fail("expected-product", at); }
+        fields: = types[kind].fields;
+        id: = products::field(borrow fields, name);
+        if id < 0 { return fail("unknown-field", at); }
+        f: = fields[id];
+        pos = at + byte_len(name);
+        first = first + f.offset;
+        kind = f.kind;
+        if kind < 0 {
+            input = m::Operand::Local { slot: first };
+            plain = array_len(code) == 0;
+            if !plain {
+                if array_len(code) >= 256 { return fail("instruction-limit", at); }
+                code = array_append(code, op(m::Action::Load { input: input }, start, pos));
+            }
         }
     }
     if plain { code = array_repeat::<m::Instruction>(op(m::Action::Load { input: input }, start, pos), 1); }
+    mut left: = Expr { code: code, at: pos, slots: slots, plain: plain, kind: kind, first: first,
+        input: input, error: "" };
     while true {
-        at: = lex::skip(text, pos);
+        at: = lex::skip(text, left.at);
         operator: = operator_at(text, at);
         rank: = precedence(operator);
         if rank < minimum { break; }
-        plain = false;
+        if left.kind >= 0 { return fail("expected-scalar", at); }
         from: = lex::skip(text, at + byte_len(operator));
-        right: = parse(text, from, borrow bindings, borrow headers, source, borrow imports, rank + 1, scratch + 1, depth + 1);
+        right: = parse(text, from, borrow bindings, borrow headers, source, borrow imports,
+            borrow types, rank + 1, scratch + 1, depth + 1, allow_construct);
         if right.error != "" { return right; }
-        if boolean != right.boolean { return fail("operand-type", at); }
-        if rank <= 2 {
-            if !boolean { return fail("expected-bool", at); }
-            if array_len(code) + array_len(right.code) + 2 > 256 { return fail("instruction-limit", from); }
-            // Keep the left result in rax when it determines the outcome.
-            mut test: = m::Test::Zero {};
-            if operator == "||" { test = m::Test::Nonzero {}; }
-            code = array_append(code, m::jump(test, m::Label::Short {}, at, at, at + 2));
-            for (item: m::Instruction in borrow right.code) { code = array_append(code, item); }
-            pos = right.at;
-            code = array_append(code, m::mark(m::Label::Short {}, at, pos));
-            if slots < right.slots { slots = right.slots; }
-            continue;
-        }
-        if rank > 3 && boolean { return fail("expected-i64", at); }
-        boolean = rank <= 4;
+        left = combine(left, right, start, at, from, operator, rank, scratch);
+        if left.error != "" { return left; }
+    }
+    return left;
+}
+
+// Keep temporaries for instruction selection off the recursive parser stack.
+fn combine(left: Expr, right: Expr, start: i64, at: i64, from: i64,
+        operator: string, rank: i64, scratch: i64) -> Expr {
+    if left.kind != right.kind { return fail("operand-type", at); }
+    mut slots: = left.slots;
+    mut code: = left.code;
+    mut kind: = left.kind;
+    if rank <= 2 {
+        if kind != m::BOOL { return fail("expected-bool", at); }
+        if array_len(code) + array_len(right.code) + 2 > 256 { return fail("instruction-limit", from); }
+        // Keep the left result in rax when it determines the outcome.
+        mut test: = m::Test::Zero {};
+        if operator == "||" { test = m::Test::Nonzero {}; }
+        code = array_append(code, m::jump(test, m::Label::Short {}, at, at, at + 2));
+        for (item: m::Instruction in borrow right.code) { code = array_append(code, item); }
+        code = array_append(code, m::mark(m::Label::Short {}, at, right.at));
+        if slots < right.slots { slots = right.slots; }
+    } else {
+        if rank > 3 && kind == m::BOOL { return fail("expected-i64", at); }
+        if rank <= 4 { kind = m::BOOL; }
         mut rhs: = right.input;
         if !right.plain {
             if array_len(code) + array_len(right.code) + 4 > 256 { return fail("instruction-limit", from); }
-            code = array_append(code, save(scratch, start, pos));
+            code = array_append(code, save(scratch, start, left.at));
             for (item: m::Instruction in borrow right.code) { code = array_append(code, item); }
             code = array_append(code, save(scratch + 1, from, right.at));
             lhs: = m::Operand::Local { slot: scratch };
-            code = array_append(code, op(m::Action::Load { input: lhs }, start, pos));
+            code = array_append(code, op(m::Action::Load { input: lhs }, start, left.at));
             rhs = m::Operand::Local { slot: scratch + 1 };
             if slots < scratch + 2 { slots = scratch + 2; }
             if slots < right.slots { slots = right.slots; }
         }
         if array_len(code) >= 256 { return fail("instruction-limit", from); }
-        pos = right.at;
-        code = array_append(code, op(binary(operator, rhs), start, pos));
+        code = array_append(code, op(binary(operator, rhs), start, right.at));
     }
-    return Expr { code: code, at: pos, slots: slots, plain: plain, boolean: boolean, input: input, error: "" };
+    return Expr { ..left, code: code, at: right.at, slots: slots, plain: false, kind: kind };
 }

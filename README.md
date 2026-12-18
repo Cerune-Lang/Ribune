@@ -73,7 +73,7 @@ target/station
 
 `station.s` の `# rb import` に読込み元の番号、UTF-8 のバイト位置、別名と参照先が残ります。`tide` と `sea` はどちらもファイル2です。命令の `bytes` は定義元のファイルの先頭を0として数えます。例えば [停止する例](tests/compile.ceru) の `bytes=51..54 file=2 source=hazard.ceru` は、2番目に読んだファイルの `8/n` を指します。
 
-- ファイルの冒頭に `import "tide.ceru" as tide;` と書きます。ほかのファイルから呼べるのは `pub fn` です。別名を次のファイルからも使うときは `pub import` と書きます。
+- ファイルの冒頭に `import "tide.ceru" as tide;` と書きます。ほかのファイルへ公開する関数は `pub fn`、型は `pub type` と書きます。別名を次のファイルからも使うときは `pub import` と書きます。
 - 読み込む側と同じ `--file-root` 直下にファイルを置きます。読み込める名前は半角英数字・`_`・`-` に `.ceru` を付けたものです。ファイル名は同じ綴りを使ってください。入口から順にたどり、同じ名前は一度だけ読みます。
 - 入口を含めて128ファイル、合計16 KiBまでです。循環する import や、読み込んだファイルにあるトップレベルの文は、その位置で診断します。標準入力の `--check` は単一ファイル用で、`import` の位置に `import-needs-file` を返します。
 
@@ -119,11 +119,59 @@ rsp+48   arrivals             5       5       5       5
 rsp+56   snapshot             –       –      20      20
 ```
 
-`program.s` の `# rb local=1 name-bytes=95..100 rsp+40` は、LF 改行の例で `ships` と書いた位置と、その値の保存先です。呼出し用にスタックの先頭32バイトを確保し、宣言順に8バイトずつ使います。各 `movq` の直前にある `# rb` から、値を読み書きした式や文をたどれます。
+`program.s` の `# rb local=1 name-bytes=95..100 rsp+40` は、LF 改行の例で `ships` と書いた位置と、その値の保存先です。呼出し用にスタックの先頭32バイトを確保し、`i64` と `bool` はそれぞれ8バイトを使います。各 `movq` の直前にある `# rb` から、値を読み書きした式や文をたどれます。
+
+## 水門を更新して前の値と比べる
+
+[水門の例](examples/gates.ceru)では、東と西の水位とランプの点灯状態を記録します。
+
+```cerune
+type Gate { level: i64, lit: bool }
+type Pair { west: Gate, east: Gate }
+```
+
+初めに `previous: = now;` で値を保存します。西の水位を 3 上げて消灯するとき、`..now` で東の状態を引き継ぎます。
+
+```cerune
+mut now: Pair = Pair {
+    east: Gate { lit: true, level: 8 },
+    west: Gate { level: 2, lit: true },
+};
+previous: = now;
+now = Pair {
+    ..now,
+    west: Gate { ..now.west, level: now.west.level + 3, lit: false },
+};
+```
+
+| 読む値 | 保存した `previous` | 更新後の `now` |
+| --- | ---: | ---: |
+| `west.level` | 2 | 5 |
+| `west.lit` | true | false |
+| `east.level` | 8 | 8 |
+
+式は書いた順に一度ずつ計算します。保存先は型宣言の順で決まり、`program.s` の `# rb field` に各フィールドの先頭までのバイト数が残ります。
+
+```text
+             west             east
+             level   lit      level   lit
+now          rsp+32  rsp+40   rsp+48  rsp+56
+previous     rsp+64  rsp+72   rsp+80  rsp+88
+```
+
+[閘門の例](examples/locks.ceru)は [水位計](examples/gauge.ceru)の公開型を使います。`note` が出力する `7 2 9 3` から、番号、下流の水位、上流の水位、増加量の順に評価したことが分かります。上の Linux 手順で作った第1世代に渡して実行できます。
+
+```sh
+mkdir target/locks
+cp examples/locks.ceru examples/gauge.ceru target/locks/
+target/stage1/program --cerune-runtime-v1 --file-root target/locks -- "$target" locks.ceru locks.s
+clang --target="$target" target/locks/locks.s -o target/locks/run
+target/locks/run
+```
 
 ## 自分の計算式をコンパイルする
 
-Ribuné は関数を呼ぶたびに、引数、変数、計算途中の値を置く場所をスタックに確保します。[実装で使う2関数](src/layout.ceru)を、そのまま Ribuné の入力にして動かせるようになりました。
+Ribuné は関数を呼ぶたびに、引数、変数、計算途中の値を置く場所をスタックに確保します。[配置を計算する3関数と戻り値の型](src/layout.ceru)を、そのまま Ribuné の入力にして動かせるようになりました。
 
 ```cerune
 pub fn slot_offset(slot: i64) -> i64 {
@@ -151,7 +199,11 @@ print(saved + join(mark(1), mark(seed()), mark(3), mark(4)));
 | Windows x64 | rcx | rdx | r8 | r9 |
 | Linux x86-64 | rdi | rsi | rdx | rcx |
 
-生成した関数は `rax` に結果を返します。演算に失敗したときは発生した式で理由と位置を一度だけ出力し、`edx` に 1 を入れて呼出し元へ戻ります。例えば第1引数でゼロ除算が起きると、第2引数にある表示処理の前で止まります。
+Ribuné が生成した関数どうしでは、引数を宣言順に展開して上の表のレジスタに1語ずつ渡します。合計5語以上なら、呼出し元が `r11` で先頭アドレスを渡し、呼出し先が引数を自分の領域へコピーします。
+
+`i64` と `bool` は `rax` に返ります。名前付きの型を返すときは、呼出し元が引数と戻り値の大きいほうに合わせて領域を取り、`r11` でその先頭を渡します。呼出し先はこのアドレスを保存し、引数を読み終えてから結果を書きます。`stack::frame(13, true)` の場合、アドレスの保存先が `rsp+136`、スタックの確保量が152バイトです。
+
+演算に失敗したときは発生した式で理由と位置を一度だけ出力し、`edx` に 1 を入れて呼出し元へ戻ります。例えば第1引数でゼロ除算が起きると、第2引数にある表示処理の前で止まります。
 
 ## どの行から繰り返すか
 
@@ -175,11 +227,13 @@ while の continue ─────────────▶ 条件
 | --- | --- |
 | [パーサーのテスト](tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` で命令数・位置・エラーを4経路で照合 |
 | [実行先の登録](tests/configure.ceru) | 生成と実行に必要なコマンド、作業場所、時間と出力量の上限を指定 |
-| [命令の比較](tests/compile.ceru) | 配布版と開発版の Cerune から作った2つの Native 版 Ribuné と、配布版の HIR・MIR・SSA・VM に同じ入力を渡します。21本のアセンブリ全文、71例の拒否理由と位置、既存ファイルへの上書き拒否を確認します。 |
+| [命令の比較](tests/compile.ceru) | 配布版と開発版の Cerune から作った2つの Native 版 Ribuné と、配布版の HIR・MIR・SSA・VM に同じ入力を渡します。28本のアセンブリ全文、96例の拒否理由と位置、既存ファイルへの上書き拒否を確認します。 |
 | Clang | Native 版 Ribuné が出力した命令を組み立ててリンク。今後の Cerune 製ツールと比較する基準 |
-| [実行の比較](tests/execute.ceru) | 21本の実行ファイルを起動。Rust 版 Cerune の通常実行と期待値の両方に対し、出力・終了状態・停止理由・位置を照合 |
+| [実行の比較](tests/execute.ceru) | 28本の実行ファイルを起動。Rust 版 Cerune の通常実行と期待値の両方に対し、出力・終了状態・停止理由・位置を照合 |
 
 全項目に合格すると `stage1/verified.txt` を作ります。CI は毎回新しいフォルダを使い、このファイルが欠けたら失敗します。
+
+2つの Native 版に `--check` で直接渡す入力には、型の値を24段と25段に入れ子にした例も含めています。24段は50命令になり、25段目は `expression-depth byte=171` で止まります。これは Ribuné のパーサーの試験です。Cerune v0.11.0 自身がソースを読むときの区切り記号の上限は16段です。
 
 ### 第1世代を作ったソースと実行ファイルを確かめる
 
@@ -189,7 +243,7 @@ while の continue ─────────────▶ 条件
 cerune project release verify --manifest Cerune.toml --tests Cerune.test.toml --release Cerune.release.toml --target "$target" --allow-read . --build target/stage1 --receipt target/stage1-verification.json
 ```
 
-CI では [配布版](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.11.0)と[開発版](https://github.com/Cerune-Lang/Cerune/tree/d1878e0710b6f2d6ca9b507ff7f7d16224e78568)から、同じ Ribuné のソースをそれぞれビルドします。どちらも第1世代です。
+CI では [配布版](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.11.0)と[開発版](https://github.com/Cerune-Lang/Cerune/tree/074d73975463458bbc49f5db444d765448d9a434)から、同じ Ribuné のソースをそれぞれビルドします。どちらも第1世代です。
 
 | CI の成果物 | 読み方 |
 | --- | --- |
@@ -205,7 +259,7 @@ Windows で同じコンパイラを使って2回ビルドしたところ、PE �
 
 | 場所 | 確認すること |
 | --- | --- |
-| [読取り](src/parser.ceru) | [関数名と引数](src/functions.ceru)を先に読み、[宣言・再代入・表示・戻り](src/statement.ceru)と分岐・反復を解析。[式](src/expr.ceru)では算術、大小比較、等値比較、論理積、論理和の順に優先。空白、`//` と `/* ... */` のコメントを読み飛ばし、元の UTF-8 バイト位置を記録 |
+| [読取り](src/parser.ceru) | [型とフィールド](src/products.ceru)、[関数名と引数](src/functions.ceru)を先に読み、[宣言・再代入・表示・戻り](src/statement.ceru)と分岐・反復を解析。[式](src/expr.ceru)では算術、大小比較、等値比較、論理積、論理和の順に優先。空白、`//` と `/* ... */` のコメントを読み飛ばし、元の UTF-8 バイト位置を記録 |
 | [命令選択](src/x64.ceru) | `program.s` の `# rb 1 bytes=40..46` は港の例の `15 + 5`。直後の `addq` で加算し、`jo` で桁あふれを検出 |
 | [表示](src/runtime.ceru) | 整数は10進表記、真偽値は `true` または `false` で表示。Windows の `_write` と Linux の `write` で短い書込みの残りを送る |
 
@@ -213,7 +267,7 @@ Windows で同じコンパイラを使って2回ビルドしたところ、PE �
 
 ## 機械語から元の式をたどる
 
-[検証用プロジェクト](Cerune.bytes.toml) では、港の例の7命令、変数13個を使う試験の52命令、関数を呼ぶ例のトップレベル32命令、灯りの例の48命令（位置を示すラベル10個を除く）を [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/a4dc3afb87a97be4180cdd45ca58d7523eeee051) と [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/8815585fb10ef1ca5f86157c80e7dbe21a3ba0ec) の Cerune 製ライブラリで照合します。CI の `instruction-offsets-…` にある表から、同じ式を2つのOS向けにコンパイルした結果を見てみましょう。
+[検証用プロジェクト](Cerune.bytes.toml) では、港の例の7命令、変数13個を使う試験の52命令、関数を呼ぶ例のトップレベル32命令、灯りの例の48命令（位置を示すラベル10個を除く）、水門の例の63命令を [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/a4dc3afb87a97be4180cdd45ca58d7523eeee051) と [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/8815585fb10ef1ca5f86157c80e7dbe21a3ba0ec) の Cerune 製ライブラリで照合します。CI の `instruction-offsets-…` にある表から、同じ式を2つのOS向けにコンパイルした結果を見てみましょう。
 
 ```text
 対象       ソースの範囲   式        main からの位置   桁あふれ時の移動先
@@ -225,16 +279,18 @@ Windows     40..46       15 + 5         54                145
 
 1. [検査用のコピー](tests/compile.ceru) の末尾に、Clang が計算する命令と移動先の位置を付けます。両OSで同じ手順で取り出せるよう、このコピーは ELF の `.text` として読みます。実行ファイルには元のアセンブリを使います。
 2. [照合プログラム](tests/bytes.ceru) が元の式を読み、Sashimi で即値、変数の読書き、引数レジスタへの転送、加減算、比較の機械語を作り、Symnexa で分岐と呼出しの変位を計算します。短い分岐は符号付き8ビットに収まることも調べます。
-3. 139命令を一つずつ選び、コピーの1バイトを変更します。変数の保存先は `rsp+120` と `rsp+128` で変位が1バイトから4バイトに切り替わるところも調べます。すべての変更を検出したときだけ `bytes-ok.txt` に表を保存します。
+3. 202命令を一つずつ選び、コピーの1バイトを変更します。変数の保存先は `rsp+120` と `rsp+128` で変位が1バイトから4バイトに切り替わるところも調べます。すべての変更を検出したときだけ `bytes-ok.txt` に表を保存します。
 
 この検査は開発版で実行します。`std:bytes::read_le` で命令と飛び先の位置を各4バイトずつ読みます。[CI](.github/workflows/native.yml) は上記コミットから `target/Sashimi` と `target/Symnexa` に設定と Cerune ソースを取得します。[Cerune.lock](Cerune.lock) はソースの改行も含めて SHA-256 を照合します。手元で展開するときも、`git -c core.autocrlf=false archive` などで Git に記録された LF を保ってください。OS ごとの入出力は実行結果で確かめます。
 
 ## 初版の範囲と次の段階
 
 - 読込みは `input.ceru`（UTF-8、16 KiB まで）、出力は新規の `program.s`（128 KiB まで）。整数リテラルは 0〜9223372036854775807。トップレベルと全関数を合わせて、分岐先のラベルを含めて計256命令までです。名前はASCII の英字または `_` で始まり、2文字目からは数字も使えます。
-- `fn` と `pub fn` の引数は0〜4個で、引数と戻り値は `i64` または `bool` です。関数は末尾、または `if` と `else` の両方で `return` を書きます。`if`・`else if`・`while`・`for` は24段まで入れ子にできます。入口にはトップレベルの文を使います。再帰と明示的な `main` は対象外です。式を読むときの再帰は、括弧の中、引数、`!` の後、二項演算の右辺に入るたびに1段と数え、24段までです。
+- `type` では `i64`、`bool`、ほかの名前付きの型を使えます。同じ定義を再公開した型は同じ型です。定義元が異なると、名前と項目が同じでも型検査で止まります。公開する関数や型で使う名前付きの型も公開します。1つの型と、関数ごとの引数・変数・一時値の合計はそれぞれ256語までです。1語は8バイトです。
+- 既定値のあるフィールド、積値全体の比較と表示は今後の課題です。現在は `now.west.level` のように項目を取り出して比較・表示します。
+- `fn` と `pub fn` の引数は0〜4個で、引数と戻り値に名前付きの型も使えます。関数は末尾、または `if` と `else` の両方で `return` を書きます。`if`・`else if`・`while`・`for` は24段まで入れ子にできます。入口にはトップレベルの文を使います。再帰と明示的な `main` は対象外です。式を読むときの再帰は、括弧の中、引数、フィールドの値、更新元、`!` の後、二項演算の右辺に入るたびに1段と数え、24段までです。
 - 入力の誤りは `ribune-v1 error` と理由、該当するバイト位置で返します。コンパイラが結果を返したときの終了コードは成功・入力エラーともに0です。呼出し元は新しい作業フォルダで `ribune-v1 ok` と出力ファイルの両方を確認します。
-- 自身の3モジュールにある5関数を再コンパイルできます。次は名前付きの型宣言とフィールドの読取りへ進みます。機械語と Object の生成は [Sashimi](https://github.com/Cerune-Lang/Sashimi)、リンクは [Symnexa](https://github.com/Cerune-Lang/Symnexa) の Cerune 実装で担う計画です。現在、上の照合には両ライブラリの Cerune 版を使い、実行ファイルの組立てとリンクには Clang を使います。
+- 自身の3モジュールにある6関数と `Frame` 型を再コンパイルできます。機械語と Object の生成は [Sashimi](https://github.com/Cerune-Lang/Sashimi)、リンクは [Symnexa](https://github.com/Cerune-Lang/Symnexa) の Cerune 実装で担う計画です。現在、上の照合には両ライブラリの Cerune 版を使い、実行ファイルの組立てとリンクには Clang を使います。
 - Ouroboros では世代管理、生成履歴、起動回数や時間の上限、比較経路の選択を扱います。
 
 ## ライセンス

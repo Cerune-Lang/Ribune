@@ -1,0 +1,5 @@
+pub type Reading { level: i64, lit: bool }
+
+pub fn raise(value: Reading, steps: i64) -> Reading {
+    return Reading { ..value, level: value.level + steps };
+}

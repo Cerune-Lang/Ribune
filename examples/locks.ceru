@@ -1,0 +1,30 @@
+import "gauge.ceru" as gauge;
+
+type Lock { upper: gauge::Reading, lower: gauge::Reading, number: i64 }
+
+fn note(n: i64) -> i64 {
+    print(n);
+    return n;
+}
+
+fn advance(pair: Lock, amount: i64) -> Lock {
+    return Lock {
+        ..pair,
+        upper: gauge::raise(pair.upper, amount),
+        lower: gauge::raise(pair.lower, amount),
+    };
+}
+
+before: = Lock {
+    number: note(7),
+    lower: gauge::Reading { level: note(2), lit: false },
+    upper: gauge::Reading { level: note(9), lit: true },
+};
+after: Lock = advance(before, note(3));
+print(before.lower.level);
+print(after.lower.level);
+print(after.upper.level);
+print(after.number);
+if after.upper.lit {
+    print(gauge::raise(advance(after, 1).upper, 2).level);
+}

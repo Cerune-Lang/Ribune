@@ -1,10 +1,11 @@
+import "products.ceru" as products;
 import "lex.ceru" as lex;
 import "model.ceru" as m;
 
 pub type Index { headers: [m::Header], error: string, at: i64 }
 
 pub fn empty() -> [m::Header] {
-    h: = m::Header { source: 0, exposed: false, name: "", name_at: 0, parameters: m::no_bindings(), boolean: false, start: 0, body: 0, end: 0 };
+    h: = m::Header { source: 0, exposed: false, name: "", name_at: 0, parameters: m::no_bindings(), argument_words: 0, result: m::INT, start: 0, body: 0, end: 0 };
     return array_repeat::<m::Header>(h, 0);
 }
 
@@ -12,30 +13,9 @@ fn fail(reason: string, at: i64) -> Index {
     return Index { headers: empty(), error: reason, at: at };
 }
 
-// At a function body, return the matching brace. At the top level,
-// skip one statement or one balanced block. Ignore braces in comments.
-fn scan(text: string, from: i64, body: bool) -> i64 {
-    mut pos: = from;
-    mut braces: = 0;
-    mut parens: = 0;
-    while pos < byte_len(text) {
-        c: = lex::peek(text, pos);
-        if c == 40 { parens = parens + 1; }
-        if c == 41 { parens = parens - 1; }
-        if c == 123 { braces = braces + 1; }
-        if c == 125 {
-            if braces == 0 { return pos; }
-            braces = braces - 1;
-            if !body && braces == 0 { return pos; }
-        }
-        if !body && braces == 0 && parens == 0 && c == 59 { return pos; }
-        pos = lex::skip(text, pos + 1);
-    }
-    return pos;
-}
-
 // Collect signatures first so calls may precede the definition.
-pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import]) -> Index {
+pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import],
+        borrow types: [m::Product]) -> Index {
     mut headers: = empty();
     mut pos: = from;
     while pos < byte_len(text) {
@@ -46,12 +26,12 @@ pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import]) 
             pos = lex::skip(text, pos + 3);
             keyword = lex::word(text, pos);
             if keyword == "import" { return fail("late-import", pos); }
-            if keyword != "fn" { return fail("expected-function", pos); }
+            if keyword != "fn" && keyword != "type" { return fail("expected-function", pos); }
         }
         if keyword != "fn" {
             if keyword == "import" { return fail("late-import", pos); }
-            if source != 0 { return fail("module-statement", pos); }
-            pos = lex::skip(text, scan(text, pos, false) + 1);
+            if source != 0 && keyword != "type" { return fail("module-statement", pos); }
+            pos = lex::skip(text, lex::scan(text, pos, false) + 1);
             continue;
         }
         if array_len(headers) >= 128 { return fail("instruction-limit", start); }
@@ -65,6 +45,7 @@ pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import]) 
         if lex::peek(text, pos) != 40 { return fail("expected-open-paren", pos); }
         pos = lex::skip(text, pos + 1);
         mut parameters: = m::no_bindings();
+        mut words: = 0;
         if lex::peek(text, pos) != 41 {
             while true {
                 if array_len(parameters) == 4 { return fail("parameter-limit", pos); }
@@ -76,11 +57,13 @@ pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import]) 
                 pos = lex::skip(text, pos + byte_len(arg));
                 if lex::peek(text, pos) != 58 { return fail("expected-colon", pos); }
                 pos = lex::skip(text, pos + 1);
-                kind: = lex::word(text, pos);
-                if kind != "i64" && kind != "bool" { return fail("expected-scalar-type", pos); }
+                ref: = products::read(text, pos, source, borrow imports, borrow types, exposed);
+                if ref.error != "" { return fail(ref.error, ref.at); }
                 parameters = array_append(parameters, m::Binding { name: arg, mutable: false,
-                    start: arg_at, slot: array_len(parameters), boolean: kind == "bool" });
-                pos = lex::skip(text, pos + byte_len(kind));
+                    start: arg_at, slot: words, kind: ref.kind });
+                words = words + m::words(borrow types, ref.kind);
+                if words > 256 { return fail("frame-limit", arg_at); }
+                pos = ref.at;
                 if lex::peek(text, pos) != 44 { break; }
                 pos = lex::skip(text, pos + 1);
             }
@@ -91,15 +74,16 @@ pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import]) 
             return fail("expected-return-arrow", pos);
         }
         pos = lex::skip(text, pos + 2);
-        result: = lex::word(text, pos);
-        if result != "i64" && result != "bool" { return fail("expected-scalar-type", pos); }
-        pos = lex::skip(text, pos + byte_len(result));
+        result: = products::read(text, pos, source, borrow imports, borrow types, exposed);
+        if result.error != "" { return fail(result.error, result.at); }
+        pos = result.at;
         if lex::peek(text, pos) != 123 { return fail("expected-function-body", pos); }
         body: = lex::skip(text, pos + 1);
-        end: = scan(text, body, true);
+        end: = lex::scan(text, body, true);
         if end == byte_len(text) { return fail("expected-close-brace", end); }
         headers = array_append(headers, m::Header {
-            source: source, exposed: exposed, name: name, name_at: name_at, parameters: parameters, boolean: result == "bool", start: start, body: body, end: end
+            source: source, exposed: exposed, name: name, name_at: name_at, parameters: parameters,
+            argument_words: words, result: result.kind, start: start, body: body, end: end
         });
         pos = lex::skip(text, end + 1);
     }
@@ -115,7 +99,7 @@ fn callee(action: m::Action) -> i64 {
         m::Action::Divide { input: input } => { return -1; },
         m::Action::Store { slot: slot } => { return -1; },
         m::Action::Call { id: id, first: first, count: argc } => { return id; },
-        m::Action::Return {} => { return -1; },
+        m::Action::Return { first: first } => { return -1; },
         m::Action::Compare { relation: relation, input: input } => { return -1; },
         m::Action::Jump { test: test, label: label, site: site } => { return -1; },
         m::Action::Mark { label: label, site: site } => { return -1; },

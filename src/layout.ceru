@@ -7,3 +7,13 @@ pub fn slot_offset(slot: i64) -> i64 {
 pub fn frame_size(slots: i64) -> i64 {
     return 40 + slots / 2 * 16;
 }
+
+// A function returning a product saves the caller's destination across calls.
+pub type Frame { bytes: i64, destination: i64 }
+
+pub fn frame(slots: i64, product: bool) -> Frame {
+    if product {
+        return Frame { bytes: frame_size(slots + 1), destination: slot_offset(slots) };
+    }
+    return Frame { bytes: frame_size(slots), destination: 0 };
+}

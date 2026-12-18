@@ -51,7 +51,7 @@ fn probe(file: string, source: string, native: string) -> void {
             m::Action::Call { id: id, first: first, count: argc } => { target = concat(".Lfn", x64::decimal(id)); },
             m::Action::Multiply { input: input } => { return; },
             m::Action::Divide { input: input } => { return; },
-            m::Action::Return {} => { return; },
+            m::Action::Return { first: first } => { return; },
             m::Action::Jump { test: branch, label: role, site: site } => { target = x64::destination(role, site); },
             m::Action::Mark { label: role, site: site } => { target = x64::destination(role, site); },
             m::Action::Compare { relation: relation, input: input } => {},
@@ -94,6 +94,13 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
             return false;
         }
     }
+    if name == "gates" {
+        if !contains(native, "# rb field=east byte=") || !contains(native, " offset=16 type=0\n")
+            || !contains(native, " rsp+64 type=1\n") { return false; }
+        probe("gates-probe.s", source, native);
+    }
+    if name == "stack" && (!contains(native, "# rb type=0 file=2 ") ||
+        !contains(native, "# rb field=destination byte=")) { return false; }
     if name == "station" {
         if !contains(native, "# rb import file=3 byte=0 alias=sea target=2 source=tide.ceru\n") ||
             contains(native, "# rb function=5 ") { return false; }
@@ -207,8 +214,84 @@ fn module_cases() -> bool {
     return true;
 }
 
+// Reaching the parser limit must yield a diagnostic, even on a Windows
+// stage 1 build with the default stack. Also check the last legal depth.
+fn product_limits() -> bool {
+    mut value: = "1";
+    for (mut n: = 0; n < 24; n = n + 1) {
+        value = concat("One{v:", concat(value, "}.v"));
+    }
+    prefix: = "type One{v:i64}print(";
+    legal: = concat(prefix, concat(value, ");"));
+    deep: = concat(prefix, concat("One{v:", concat(value, "}.v);")));
+    if !check_input(str::to_bytes(legal), "ribune-v1 checked instructions=50\n") ||
+        !check_input(str::to_bytes(deep), "ribune-v1 error expression-depth byte=171\n") {
+        return false;
+    }
+
+    // Each definition doubles the width, from one word to 256.
+    mut types: = "type N0{n:i64}";
+    for (mut i: = 1; i <= 8; i = i + 1) {
+        name: = concat("N", x64::decimal(i - 1));
+        pair: = concat("{x:", concat(name, concat(",y:", concat(name, "}"))));
+        types = concat(types, concat("type N", concat(x64::decimal(i), pair)));
+    }
+    exact: = concat(types, "fn sample(n:N8)->i64{return n.x.x.x.x.x.x.x.x.n;}print(7);");
+    large: = concat(types, "type Big{x:N8,y:i64}print(1);");
+    args: = concat(types, "fn large(n:N8,x:i64)->i64{return x;}print(1);");
+    return check_input(str::to_bytes(exact), "ribune-v1 checked instructions=4\n") &&
+        check_input(str::to_bytes(large), "ribune-v1 error product-size byte=172\n") &&
+        check_input(str::to_bytes(args), "ribune-v1 error frame-limit byte=172\n");
+}
+
+fn product_cases() -> bool {
+    gauge: = source("examples", "gauge.ceru");
+    if gauge == "" { return false; }
+    fs::write_new("gauge.ceru", gauge, 4095);
+    fs::write_new("gauge2.ceru", gauge, 4095);
+    fs::write_new("via.ceru", "pub import \"gauge.ceru\" as g;", 128);
+    fs::write_new("private_gauge.ceru", "import \"gauge.ceru\" as g;", 128);
+    fs::write_new("secret.ceru", "type Hidden{a:i64}", 128);
+    fs::write_new("priv.ceru", "type Secret{level:i64}pub fn get()->Secret{return Secret{level:1};}", 128);
+    fs::write_new("privprod.ceru", "type Secret{level:i64}pub type Container{value:Secret}", 128);
+    if !check("gates", source("examples", "gates.ceru"), "63", "") { return false; }
+    if !check("locks", source("examples", "locks.ceru"), "113", "") { return false; }
+    if !check("across", "import \"gauge.ceru\" as a;import \"via.ceru\" as b;r:a::Reading=b::g::Reading{lit:true,level:6};print(a::raise(r,1).level);print((r).lit);", "23", "") { return false; }
+    if !check("priority", "p:=Box{point:Point{x:3,y:5}};print(p.point.x);type Box{point:Point} type Point{x:i64,y:i64} fn x(x:Point)->i64{return x.x;} print(x(p.point));", "18", "") { return false; }
+    if !check("stopfield", "type Pair{a:i64,b:i64} fn log(n:i64)->i64{print(n);return n;} mut p:=Pair{a:8,b:0};print(7);p=Pair{b:log(3),a:p.a/p.b};print(9);", "23", "") { return false; }
+    if !check("swap", "type Pair{x:i64,y:i64} mut p:=Pair{x:1,y:2};p=Pair{y:p.x,x:p.y};print(p.x);print(p.y);if (Flag{on:true}).on {print(9);} type Flag{on:bool}", "23", "") { return false; }
+    if !check("falsebranch", "type Flag{ok:bool} fn crash()->Flag{print(9);return Flag{ok:1/0==1};}print(true || crash().ok);print(false && crash().ok);", "19", "") { return false; }
+
+    if !check("badfield", "type A{a:i64} p:=A{a:1};print(p.b);", "", "unknown-field byte=32") { return false; }
+    if !check("duplicatefield", "type A{a:i64,a:bool}print(0);", "", "duplicate-field byte=13") { return false; }
+    if !check("unknowninit", "type A{a:i64}p:=A{b:1};", "", "unknown-field byte=18") { return false; }
+    if !check("dupinit", "type A{a:i64}p:=A{a:1,a:2};", "", "duplicate-field byte=22") { return false; }
+    if !check("missingfield", "type A{a:i64,b:bool}p:=A{a:1};", "", "missing-field byte=23") { return false; }
+    if !check("badfieldkind", "type A{a:i64}p:=A{a:true};", "", "field-type byte=20") { return false; }
+    if !check("nonproduct", "print((2).a);", "", "expected-product byte=10") { return false; }
+    if !check("cycletypes", "type A{b:B}type B{a:A}print(0);", "", "recursive-type byte=20") { return false; }
+    if !check("emptytype", "type A{}print(0);", "", "empty-type byte=6") { return false; }
+    if !check("duptype", "type A{a:i64}type A{b:i64}print(1);", "", "duplicate-type byte=18") { return false; }
+    if !check("reservedtype", "type u8{a:i64}print(1);", "", "reserved-type byte=5") { return false; }
+    if !check("unknownkind", "type A{a:B}print(1);", "", "unknown-type byte=9") { return false; }
+    if !check("fieldwrite", "type A{a:i64}mut p:=A{a:3};p.a=4;", "", "field-assignment byte=28") { return false; }
+    if !check("otherbase", "type A{a:i64}type B{a:i64}p:=A{..B{a:5}};", "", "update-type byte=33") { return false; }
+    if !check("wrongreturn", "type A{a:i64}type B{a:i64}fn read()->A{return B{a:5};}print(1);", "", "return-type byte=46") { return false; }
+    if !check("otherkind", "type A{x:i64}type B{x:i64}a:A=B{x:1};", "", "binding-type byte=30") { return false; }
+    if !check("nominal", "import \"gauge.ceru\" as a;import \"gauge2.ceru\" as b;print(a::raise(b::Reading{lit:true,level:2},1).level);", "", "argument-type byte=66") { return false; }
+    if !check("hidden", "import \"secret.ceru\" as s;p:=s::Hidden{a:1};", "", "private-type byte=29") { return false; }
+    if !check("privatepath", "import \"private_gauge.ceru\" as s;p:s::g::Reading=1;", "", "private-alias byte=35") { return false; }
+    if !check("privref", "import \"secret.ceru\" as s;p:s::Hidden=1;", "", "private-type byte=28") { return false; }
+    if !check("noscalar", "type A{a:i64}p:=A{a:1};print(p);", "", "expected-scalar byte=29") { return false; }
+    if !check("emptycons", "type A{a:i64}a:=A{};print(8);", "", "empty-constructor byte=17") { return false; }
+    if !check("badsig", "type A{v:i64}pub fn f(a:A)->i64{return a.v;}print(7);", "", "private-signature byte=24") { return false; }
+    if !check("api", "import \"priv.ceru\" as x;print(x::get().level);", "", "private-signature byte=36 source=priv.ceru") { return false; }
+    if !check("boxuse", "import \"privprod.ceru\" as x;print(8);", "", "private-signature byte=47 source=privprod.ceru") { return false; }
+    return true;
+}
+
 fn main() -> void {
-    if !check_limits() || !module_cases() { return; }
+    if !check_limits() || !product_limits() || !module_cases() || !product_cases() { return; }
     if !check("harbour", "// 灯台から見える船の数\nprint(15 + 5 - 3);\nprint(9 - 12);\n", "7", "") { return; }
     if !check("limits", "// .globl injected_label\nprint(0);print(9223372036854775807);print(0-9223372036854775807-1);", "8", "") { return; }
     if !check("overflow", "print(7);\nprint(9223372036854775807 + 1);\n", "5", "") { return; }
@@ -225,7 +308,7 @@ fn main() -> void {
     stack: = source("src", "layout.ceru");
     if stack == "" { return; }
     fs::write_new("layout.ceru", stack, 4095);
-    if !check("stack", "import \"layout.ceru\" as stack;print(stack::slot_offset(0));print(stack::slot_offset(12));print(stack::frame_size(0));print(stack::frame_size(1));print(stack::frame_size(2));print(stack::frame_size(13));", "41", "") { return; }
+    if !check("stack", "import \"layout.ceru\" as stack;print(stack::slot_offset(0));print(stack::slot_offset(12));print(stack::frame_size(0));print(stack::frame_size(1));print(stack::frame_size(2));print(stack::frame_size(13));f:stack::Frame=stack::frame(13,true);print(f.bytes);print(f.destination);print(stack::frame(13,false).destination);", "77", "") { return; }
     if !check("calls", source("examples", "calls.ceru"), "53", "") { return; }
     if !check("divzero", "// 海\nprint(sum(ratio(7, 0), later()));\nfn sum(a: i64, b: i64) -> i64 { return a+b; }\nfn later() -> i64 { print(99); return 1; }\nfn ratio(n: i64, d: i64) -> i64 { print(n); return n / d; }\n", "22", "") { return; }
     if !check("divmin", "fn ratio(n: i64, d: i64) -> i64 { return n / d; }\nprint(8);\nprint(ratio(0-9223372036854775807-1, 0-1));\n", "14", "") { return; }
