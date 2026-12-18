@@ -34,6 +34,18 @@ fn boolean_printer() -> string {
     return concat(code, ".Lyes:\n  .ascii \"true\\n\"\n.Lno:\n  .ascii \"false\\n\"\n");
 }
 
+// Each immutable string points at its byte count followed by data and one LF.
+// The comparison receives the two addresses in rax and r10.
+fn strings() -> string {
+    mut code: = "rb_print_text:\n  movq (%rax), %r9\n  incq %r9\n  leaq 8(%rax), %r8\n";
+    code = concat(code, "  movl $1, %r10d\n  jmp rb_send\n");
+    code = concat(code, "rb_text_equal:\n  movq (%rax), %r8\n  cmpq (%r10), %r8\n  jne .Lunequal\n");
+    code = concat(code, "  xorl %ecx, %ecx\n.Lcompare:\n  cmpq %r8, %rcx\n  je .Lequal\n");
+    code = concat(code, "  movb 8(%rax,%rcx), %dl\n  cmpb 8(%r10,%rcx), %dl\n  jne .Lunequal\n");
+    code = concat(code, "  incq %rcx\n  jmp .Lcompare\n.Lequal:\n  movl $1, %eax\n  retq\n");
+    return concat(code, ".Lunequal:\n  xorl %eax, %eax\n  retq\n");
+}
+
 // rb_send receives (pointer, byte count, descriptor) in (r8, r9, r10d).
 // Preserve the unconsumed suffix across a short write.
 pub fn runtime(windows: bool) -> string {
@@ -47,6 +59,7 @@ pub fn runtime(windows: bool) -> string {
     code = concat(code, "  testq %rax, %rax\n  jle .Lio\n  cmpq 40(%rsp), %rax\n  ja .Lio\n");
     code = concat(code, "  addq %rax, 32(%rsp)\n  subq %rax, 40(%rsp)\n  jne .Lwrite\n  xorl %eax, %eax\n");
     code = concat(code, ".Ldone:\n  addq $56, %rsp\n  retq\n.Lio:\n  movl $1, %eax\n  jmp .Ldone\n");
+    code = concat(code, strings());
     if !windows { code = concat(code, ".section .note.GNU-stack,\"\",@progbits\n"); }
     return code;
 }

@@ -19,11 +19,13 @@ jobs:
             triple: x86_64-unknown-linux-gnu
             linker: /usr/bin/clang
             objcopy: objcopy
+            data: .rodata
             suffix: ""
           - os: windows-2025
             triple: x86_64-pc-windows-msvc
             linker: 'C:\Program Files\LLVM\bin\clang.exe'
             objcopy: llvm-objcopy
+            data: .rdata
             suffix: ".exe"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
@@ -71,7 +73,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: Cerune-Lang/Cerune
-          ref: a61614f945ef8509b79c7f859961033de10b535e
+          ref: a3860d60edfd74d2aa16657e3ec248f61acf3fac
           path: target/Cerune
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1.98.0
@@ -138,6 +140,8 @@ jobs:
       - run: ${{ matrix.objcopy }} -O binary --only-section=.text stage1/gates-probe.o stage1/gates-probe.bin
       - run: clang --target=x86_64-unknown-linux-gnu -c stage1/signals-probe.s -o stage1/signals-probe.o
       - run: ${{ matrix.objcopy }} -O binary --only-section=.text stage1/signals-probe.o stage1/signals-probe.bin
+      - run: clang --target=${{ matrix.triple }} -c stage1/letters-native.s -o stage1/letters.o
+      - run: ${{ matrix.objcopy }} --dump-section=${{ matrix.data }}=stage1/letters.bin stage1/letters.o stage1/letters-copy.o
       - name: Compare Clang bytes with the Cerune libraries
         run: >-
           ./target/bootstrap/release/cerune${{ matrix.suffix }} project run bytes
@@ -147,6 +151,15 @@ jobs:
           name: instruction-offsets-${{ matrix.triple }}
           path: stage1/bytes-ok.txt
           if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: string-offsets-${{ matrix.triple }}
+          path: stage1/text-ok.txt
+          if-no-files-found: error
+      - run: clang --target=${{ matrix.triple }} stage1/letters.o -o stage1/letters${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/operators-native.s -o stage1/operators${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/quotes-native.s -o stage1/quotes${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/strstop-native.s -o stage1/strstop${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/station-native.s -o stage1/station${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/gates-native.s -o stage1/gates${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/signals-native.s -o stage1/signals${{ matrix.suffix }}

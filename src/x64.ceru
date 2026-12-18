@@ -19,6 +19,33 @@ pub fn decimal(n: i64) -> string {
     return str::from_utf8(digits);
 }
 
+// Only decimal bytes reach the directive, even for quotes, NUL and newlines.
+// The final LF is for print and is outside the recorded byte count.
+fn text_data(value: string, label: string) -> string {
+    mut bytes: = array_repeat::<u8>(0u8, 4 * byte_len(value) + 2);
+    mut used: = 0;
+    for (mut i: = 0; i < byte_len(value); i = i + 1) {
+        n: = i64(value[i]);
+        if n >= 100 {
+            bytes[used] = u8(48 + n / 100);
+            used = used + 1;
+        }
+        if n >= 10 {
+            bytes[used] = u8(48 + n / 10 % 10);
+            used = used + 1;
+        }
+        bytes[used] = u8(48 + n % 10);
+        bytes[used + 1] = 44u8;
+        used = used + 2;
+    }
+    bytes[used] = 49u8;
+    bytes[used + 1] = 48u8;
+    head: = concat("  .p2align 3\n.Ltext", concat(label, ":\n  .quad "));
+    size: = concat(decimal(byte_len(value)), "\n  .byte ");
+    data: = str::from_utf8(array_copy_range(bytes, 0, used + 2));
+    return concat(head, concat(size, concat(data, "\n")));
+}
+
 fn span(op: ir::Instruction) -> string {
     return concat(decimal(op.start), concat("..", decimal(op.end)));
 }
@@ -161,6 +188,7 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
     mut suffix: = "";
     if source != 0 { suffix = concat("_s", decimal(source + 1)); }
     mut errors: = "";
+    mut data: = "";
     for (mut i: = 0; i < array_len(body.code); i = i + 1) {
         op: = body.code[i];
         label: = decimal(base + i);
@@ -218,6 +246,19 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
             ir::Action::Mark { label: role, site: site } => {
                 text = concat(text, concat(concat(destination(role, site), suffix), ":\n"));
             },
+            ir::Action::Text { value: value } => {
+                text = concat(text, concat("  leaq .Ltext", concat(label, "(%rip), %rax\n")));
+                data = concat(data, text_data(value, label));
+            },
+            ir::Action::ByteLen {} => { text = concat(text, "  movq (%rax), %rax\n"); },
+            ir::Action::TextEqual { input: input, invert: invert } => {
+                text = concat(text, load(input, "%r10"));
+                text = concat(text, "  call rb_text_equal\n");
+                if invert { text = concat(text, "  xorq $1, %rax\n"); }
+            },
+            ir::Action::PrintText {} => {
+                text = concat(text, concat("  call rb_print_text\n  testl %eax, %eax\n  jne ", concat(fail, "\n")));
+            },
             ir::Action::PrintBool {} => {
                 text = concat(text, concat("  call rb_print_bool\n  testl %eax, %eax\n  jne ", concat(fail, "\n")));
             },
@@ -231,12 +272,19 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
     } else {
         text = concat(text, concat(fail, concat(":\n  movl $1, %edx\n", restore(frame))));
     }
-    return concat(text, errors);
+    text = concat(text, errors);
+    if data != "" {
+        mut section: = ".section .rodata\n";
+        if windows { section = ".section .rdata,\"dr\"\n"; }
+        text = concat(text, concat(section, concat(data, ".text\n")));
+    }
+    return text;
 }
 
 fn type_name(kind: i64) -> string {
     if kind == p::INT { return "i64"; }
     if kind == p::BOOL { return "bool"; }
+    if kind == p::TEXT { return "string"; }
     return decimal(kind);
 }
 

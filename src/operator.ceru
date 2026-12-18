@@ -1,0 +1,27 @@
+pub fn spelling(c: i64, next: i64) -> string {
+    if c == 124 && next == c { return "||"; }
+    if c == 38 && next == c { return "&&"; }
+    if next == 61 {
+        if c == 61 { return "=="; }
+        if c == 33 { return "!="; }
+        if c == 60 { return "<="; }
+        if c == 62 { return ">="; }
+    }
+    if c == 60 { return "<"; }
+    if c == 62 { return ">"; }
+    if c == 43 { return "+"; }
+    if c == 45 { return "-"; }
+    if c == 42 { return "*"; }
+    if c == 47 { return "/"; }
+    return "";
+}
+
+pub fn precedence(operator: string) -> i64 {
+    if operator == "" { return 0; }
+    if operator == "||" { return 1; }
+    if operator == "&&" { return 2; }
+    if operator == "==" || operator == "!=" { return 3; }
+    if operator == "<" || operator == "<=" || operator == ">" || operator == ">=" { return 4; }
+    if operator == "+" || operator == "-" { return 5; }
+    return 6;
+}

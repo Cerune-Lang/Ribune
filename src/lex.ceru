@@ -1,4 +1,5 @@
 import "ascii.ceru" as ascii;
+import "literal.ceru" as literal;
 import "std:string" as str;
 
 // Positions refer to UTF-8 bytes in the original input.
@@ -34,14 +35,21 @@ fn comment_end(text: string, at: i64) -> i64 {
     return -1;
 }
 
-// Check the complete input before collecting signatures. Otherwise a brace
-// inside an unfinished comment could change the reported function end.
-pub fn unclosed_comment(text: string) -> i64 {
+// Validate quotes and comments before looking for the ends of function bodies.
+pub type Issue { at: i64, error: string }
+
+pub fn inspect(text: string) -> Issue {
     mut pos: = 0;
     while pos < byte_len(text) {
+        if text[pos] == 34u8 {
+            quoted: = literal::read(text, pos, false);
+            if quoted.error != "" { return Issue { at: quoted.at, error: quoted.error }; }
+            pos = quoted.at;
+            continue;
+        }
         if text[pos] == 47u8 {
             end: = comment_end(text, pos);
-            if end < 0 { return pos; }
+            if end < 0 { return Issue { at: pos, error: "unterminated-block-comment" }; }
             if end > pos {
                 pos = end;
                 continue;
@@ -49,7 +57,7 @@ pub fn unclosed_comment(text: string) -> i64 {
         }
         pos = pos + 1;
     }
-    return -1;
+    return Issue { at: pos, error: "" };
 }
 
 pub fn skip(text: string, from: i64) -> i64 {
@@ -99,6 +107,12 @@ pub fn scan(text: string, from: i64, body: bool) -> i64 {
     mut parens: = 0;
     while pos < byte_len(text) {
         c: = peek(text, pos);
+        if c == 34 {
+            quoted: = literal::read(text, pos, false);
+            if quoted.error != "" { return byte_len(text); }
+            pos = skip(text, quoted.at);
+            continue;
+        }
         if c == 40 { parens = parens + 1; }
         if c == 41 { parens = parens - 1; }
         if c == 123 { braces = braces + 1; }

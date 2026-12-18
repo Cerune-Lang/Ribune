@@ -140,6 +140,10 @@ fn check(op: ir::Instruction, borrow code: [u8], at: i64, target: i64, windows: 
             return branch_field(borrow code, at, target, test) >= 0;
         },
         ir::Action::Mark { label: label, site: site } => { return at == target; },
+        ir::Action::Text { value: _ } => { return false; },
+        ir::Action::ByteLen {} => { return false; },
+        ir::Action::TextEqual { input: _, invert: _ } => { return false; },
+        ir::Action::PrintText {} => { return false; },
         ir::Action::PrintBool {} => {
             return code[at] == 232 && relative(borrow code, at + 1, 4, target);
         },
@@ -179,6 +183,10 @@ fn mutation(op: ir::Instruction, borrow code: [u8], at: i64, target: i64, window
             return branch_field(borrow code, at, target, test);
         },
         ir::Action::Mark { label: label, site: site } => { return -2; },
+        ir::Action::Text { value: _ } => { return -1; },
+        ir::Action::ByteLen {} => { return -1; },
+        ir::Action::TextEqual { input: _, invert: _ } => { return -1; },
+        ir::Action::PrintText {} => { return -1; },
         ir::Action::PrintBool {} => { return at + 1; },
         ir::Action::Multiply { input: input } => { return -1; },
         ir::Action::Divide { input: input } => { return -1; },
@@ -248,7 +256,45 @@ fn verify(name: string, file: string, expected: i64, mutations: i64, windows: bo
     return report;
 }
 
+fn matches_text(borrow data: [u8], pos: i64, value: string) -> bool {
+    opt::Option::<u64>::Some { value: size } = le::read_le(borrow data, pos, 8) else {
+        return false;
+    };
+    if size != u64(byte_len(value)) { return false; }
+    for (mut i: = 0; i < byte_len(value); i = i + 1) {
+        if data[pos + 8 + i] != value[i] { return false; }
+    }
+    return data[pos + 8 + byte_len(value)] == 10u8;
+}
+
+// Read the actual section, independently of the parser that produced it.
+// Check each length byte, each UTF-8 byte and the extra LF. Skip alignment.
+fn verify_letters() -> bool {
+    mut data: = binary::read_bytes("letters.bin", 4096);
+    mut pos: = 0;
+    mut changes: = 0;
+    mut report: = "offset bytes\n";
+    for (value: string in ["港\0A\r\n", "朝", "港\0A\r\n", "港\0B\r\n", "é", "e\u{301}", ""]) {
+        pos = (pos + 7) / 8 * 8;
+        end: = pos + 8 + byte_len(value) + 1;
+        if end > array_len(data) || !matches_text(borrow data, pos, value) { return false; }
+        for (mut i: = pos; i < end; i = i + 1) {
+            data[i] = data[i] ^ 1;
+            if matches_text(borrow data, pos, value) { return false; }
+            data[i] = data[i] ^ 1;
+            changes = changes + 1;
+        }
+        line: = concat(x64::decimal(pos), concat(" ", x64::decimal(byte_len(value))));
+        report = concat(report, concat(line, "\n"));
+        pos = end;
+    }
+    if pos != array_len(data) || changes != 92 { return false; }
+    fs::write_new("text-ok.txt", concat(report, concat("mutations ", concat(x64::decimal(changes), "\n"))), 512);
+    return true;
+}
+
 fn main() -> void {
+    if !verify_letters() { print("string data mismatch"); return; }
     mut windows: = false;
     match env::arg(0) {
         env::Argument::Value { text: target } => {

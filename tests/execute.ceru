@@ -34,6 +34,10 @@ fn check_origin(name: string, output: string, reason: string, node: string, stop
 fn main() -> void {
     summary: = fs::read_text("compiled.txt", 128);
     if summary != test::summary() { return; }
+    if !check("letters", "朝\n港\0A\r\n\n7\ntrue\ntrue\n\nfalse\n", "", "", "") { return; }
+    if !check("operators", "<=\n4\n5\n2\n0\n", "", "", "") { return; }
+    if !check("quotes", "1\n2\ntrue\nfalse\n4\ntrue\n5\n20\n\n.globl injected_label\ninjected_label:\t#\n", "", "", "") { return; }
+    if !check("strstop", "港\n", "division-by-zero", "3", "47..50") { return; }
     if !check("signals", "7\nfalse\n", "", "", "") { return; }
     if !check("classifier", "7\n-1\n-1\n", "", "", "") { return; }
     if !check("guardorder", "1\n3\n4\n3\n", "", "", "") { return; }
@@ -76,5 +80,5 @@ fn main() -> void {
     mut lines: = "";
     for (mut i: = 0; i < 128; i = i + 1) { lines = concat(lines, "1\n"); }
     if !check("full", lines, "", "", "") { return; }
-    fs::write_new("verified.txt", concat(summary, "signals 7 false\nclassifier 7 -1 -1\nguardorder 1 3 4 3\nstopmatch 9 bytes=82..85\nloopmatch 4 5\ngates 2 true 5 false 8\nlocks 7 2 9 3 2 5 12 7 15\nacross 7 true\npriority 3 3\nstopfield 7 3 bytes=110..117\nswap 2 1 9\nfalsebranch true false\nstation 8 11 4 4\nmirror 6 9\ncoast 3 5 hazard.ceru bytes=51..54\nharbour 17 -3\nlimits 0 MAX MIN\nfull 128 lines\noverflow 7 bytes=16..39\nunderflow 12 bytes=26..49\nlocals 17 20 15 -3 19 19\nassign MAX bytes=55..60\nstack 32 128 40 40 56 136 152 136 0\ncalls 1 2 3 4 1334 100 -4\ndivzero 7 bytes=181..186\ndivmin 8 bytes=41..46\nmulmax MAX bytes=43..50\nbeacons 0 2 4 2 10\nclassify 256 bytes x 2\ndigits 1 1 2 5 19\ndecide true 0 1 2 true 10 20 30\nsteps 1 20 2 3 true\nguarded 1 3 bytes=99..110\n"), 1024);
+    fs::write_new("verified.txt", concat(summary, "letters 7 true true false\noperators <= 4 5 2 0\nquotes 1 2 true false 4 true 5 20\nstrstop bytes=47..50\nsignals 7 false\nclassifier 7 -1 -1\nguardorder 1 3 4 3\nstopmatch 9 bytes=82..85\nloopmatch 4 5\ngates 2 true 5 false 8\nlocks 7 2 9 3 2 5 12 7 15\nacross 7 true\npriority 3 3\nstopfield 7 3 bytes=110..117\nswap 2 1 9\nfalsebranch true false\nstation 8 11 4 4\nmirror 6 9\ncoast 3 5 hazard.ceru bytes=51..54\nharbour 17 -3\nlimits 0 MAX MIN\nfull 128 lines\noverflow 7 bytes=16..39\nunderflow 12 bytes=26..49\nlocals 17 20 15 -3 19 19\nassign MAX bytes=55..60\nstack 32 128 40 40 56 136 152 136 0\ncalls 1 2 3 4 1334 100 -4\ndivzero 7 bytes=181..186\ndivmin 8 bytes=41..46\nmulmax MAX bytes=43..50\nbeacons 0 2 4 2 10\nclassify 256 bytes x 2\ndigits 1 1 2 5 19\ndecide true 0 1 2 true 10 20 30\nsteps 1 20 2 3 true\nguarded 1 3 bytes=99..110\n"), 1024);
 }
