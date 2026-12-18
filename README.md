@@ -274,17 +274,28 @@ while の continue ─────────────▶ 条件
 cerune project release verify --manifest Cerune.toml --tests Cerune.test.toml --release Cerune.release.toml --target "$target" --allow-read . --build target/stage1 --receipt target/stage1-verification.json
 ```
 
-CI では [配布版](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.11.0)と[開発版](https://github.com/Cerune-Lang/Cerune/tree/4283e8c560cbd7980352623ddd89c5e2b6d009ab)から、同じ Ribuné のソースをそれぞれビルドします。どちらも第1世代です。
+CI では [配布版](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.11.0)と[開発版](https://github.com/Cerune-Lang/Cerune/tree/a61614f945ef8509b79c7f859961033de10b535e)から、同じ Ribuné のソースをそれぞれビルドします。どちらも第1世代です。
 
 | CI の成果物 | 読み方 |
 | --- | --- |
 | `stage1-…-cerune-…` | 配布キットの版と SHA-256、Ribuné のコミットを名前に含みます。 |
 | `stage1-…-dev-…` | ビルドに使った Cerune と Ribuné のコミットを順に示します。 |
+| `distribution-…` | 開発版の梱包・展開後の検証記録です。生成した `tar.gz` は CI の作業中だけ使います。 |
 | `compiler-inputs-…` | 両方の `project check --sources --json` を収録します。`sources.ribune.files` の名前と SHA-256 を比べると、どの入力が変わったか分かります。 |
 
 各検証記録の `candidate` には、入力一式の `source_sha256`、実行ファイルの `sha256`、実行結果の `observed` が入ります。入力にはコンパイラ同梱の標準モジュールも含まれます。例えば今回の開発版では `std:string` が更新され、`std:option` も読み込むため、Ribuné の各ファイルが一致しても入力全体のハッシュ値が変わります。
 
 Windows で同じコンパイラを使って2回ビルドしたところ、PE ヘッダーの `TimeDateStamp` だけが変わりました。実行ファイルを照合するときは、そのビルドの検証記録にある `sha256` を使います。コンパイラの動作は、同じ入力から生成したアセンブリと診断で比べます。
+
+### 展開したコンパイラを動かす
+
+Windows と Linux の CI では、開発版の Cerune で作った第1世代を梱包・展開し、`--check` をもう一度実行します。配布版 v0.11.0 は大きな生成記録の梱包に対応する前の版です。[Cerune #600](https://github.com/Cerune-Lang/Cerune/issues/600) の確認には上記の開発版を使います。
+
+```sh
+cerune project release package --receipt target/stage1-verification.json --build target/stage1 --archive target/ribune.tar.gz --json
+```
+
+上の例で開発版を使ってビルドと検証を済ませ、新しいアーカイブ名を指定します。`candidate.sha256` と `extracted.executable_sha256` が一致し、`extracted.observed.stdout` に `ribune-v1 checked instructions=13` が記録されます。CI は圧縮・展開に使う作業領域を解放してから、配布版でのビルドに進みます。
 
 ## ソース位置をたどる
 
