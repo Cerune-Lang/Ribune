@@ -35,8 +35,8 @@ fn main() -> void {
         platform = "linux";
         suffix = "";
     } else if triple != "x86_64-pc-windows-msvc" { print("invalid target"); return; }
-    dev: = path_arg(5);
-    if root == "" || compiler == "" || folder == "" || dev == "" || folder == dev {
+    current_dir: = path_arg(5);
+    if root == "" || compiler == "" || folder == "" || current_dir == "" || folder == current_dir {
         print("expected separate stage 1 folders");
         return;
     }
@@ -50,7 +50,7 @@ fn main() -> void {
     prefix = concat(prefix, target("reference", compiler, root));
     bin: = concat(folder, "/program");
     builder: = target("stage1", concat(bin, suffix), root);
-    second: = target("development", concat(dev, concat("/program", suffix)), root);
+    second: = target("current", concat(current_dir, concat("/program", suffix)), root);
     builders: = concat(builder, concat(",", second));
     fs::write_new("compile.json", concat(prefix, concat(",", concat(builders, "]}"))), 32768);
     // Cerune allows at most 64 targets per launch, including the reference.
