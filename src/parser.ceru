@@ -284,7 +284,7 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
     if slots > 256 { return fail("frame-limit", end); }
     if array_len(code) > remaining { return fail("instruction-limit", code[remaining].start); }
     if id >= 0 && !returning { return fail("missing-return", end); }
-    result: = m::Body { code: code, bindings: declared, slots: slots };
+    result: = m::Body { text: file.text, code: code, bindings: declared, slots: slots };
     return Parsed { value: result, error: "", at: pos };
 }
 

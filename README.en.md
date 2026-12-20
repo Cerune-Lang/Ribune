@@ -109,7 +109,7 @@ snapshot: = ships;
 ships = ships - 3;
 ```
 
-A colon declares a name. The leading `let` is optional. You can write `i64`, `u8`, `bool`, `string` or a named type, use `infer` or omit the type name. Only a name declared with `mut` accepts reassignment. Ribuné computes the entire right side before writing the result.
+A colon declares a name. The leading `let` is optional. You can write `i64`, `u8`, `bool`, `string`, `[u8]` or a named type, use `infer` or omit the type name. Only a name declared with `mut` accepts reassignment. Ribuné computes the entire right side before writing the result.
 
 ```text
                        Initial  Arrival   Saved   Departure
@@ -119,7 +119,7 @@ rsp+48   arrivals            5        5       5           5
 rsp+56   snapshot            –        –      20          20
 ```
 
-In `program.s`, `# rb local=1 name-bytes=95..100 rsp+40` connects the declaration of `ships` in the LF example to its stack address. The first 32 bytes are reserved for calls. Each `i64`, `u8`, `bool` or string address takes eight bytes. Follow the `# rb` comments above the moves to find the expression or statement that read or wrote a value.
+In `program.s`, `# rb local=1 name-bytes=95..100 rsp+40` connects the declaration of `ships` in the LF example to its stack address. The first 32 bytes are reserved for calls. Each `i64`, `u8`, `bool`, string address or byte array address takes eight bytes. Follow the `# rb` comments above the moves to find the expression or statement that read or wrote a value.
 
 ## How many bytes are in the subject?
 
@@ -140,7 +140,7 @@ address → [length 7 in eight bytes] [E6 B8 AF  00  41  0D  0A] [0A]
                                         港      NUL  A   CR  LF   print newline
 ```
 
-The [literal reader](src/literal.ceru) keeps `/*` and `}` inside quotes as text. Ribuné emits numeric bytes into `.rdata` on Windows and `.rodata` on Linux. Both `==` and `!=` compare lengths and all content bytes. `print` includes one extra LF.
+The [literal reader](src/literal.ceru) keeps `/*` and `}` inside quotes as text. Each `Text` instruction records the opening quote. The emitter decodes the literal from the original bytes kept in memory. Ribuné emits numeric bytes into `.rdata` on Windows and `.rodata` on Linux. Both `==` and `!=` compare lengths and all content bytes. `print` includes one extra LF.
 
 [Two functions in Ribuné](src/operator.ceru) use these strings to parse operators. The test recompiles their actual source and runs the result. `spelling(60, 61)` returns `"<="` and `precedence` maps it to `4`.
 
@@ -159,15 +159,40 @@ print(text);             // B
 
 Ribuné uses `concat` in [its two entry point helpers](src/entry.ceru). The `emitmain` test asks Ribuné to compile that file, then runs the result to generate the Linux and Windows entry sequences and the instructions that restore the stack on exit. The comparison includes every line ending.
 
-### Which strings stay in memory?
+### Which strings and arrays stay in memory?
 
 A program containing a `Concat` instruction gets [a string heap](src/heap.ceru). In the example above, `saved` still refers to the original five bytes after assignment to `text`. The table starting at `rbx` records the allocation for each local or temporary. Register `r8` tracks the current value. Numbers and literals use a zero entry.
 
-Before a new request would put the total payload over 64 MiB, or after 16,384 requests for nonempty results, the runtime marks referenced strings and frees the rest. It releases all remaining strings on exit. A request that still exceeds the limit reports `allocation-limit-exceeded`. A failed memory allocation reports `allocation-failed`. Both include the byte range of the expression.
+Strings and arrays each have a 64 MiB limit. Before a new request would exceed either limit, or after 16,384 requests for nonempty values across both, the runtime marks referenced strings and arrays and frees the rest. It releases all remaining strings on exit. A request that still exceeds the limit reports `allocation-limit-exceeded`. A failed memory allocation reports `allocation-failed`. Both include the byte range of the expression.
 
 In the [execution tests](tests/cases.ceru), `growth` doubles a one-byte string repeatedly. It stops at the same expression as Cerune when the previous 32 MiB must stay alive while creating a 64 MiB result. The `stress` case processes over 75 MiB in total by reclaiming old strings, then reads two fields saved at the start.
 
 In `reuse` a 32 MiB copy becomes collectible on leaving an `if` block. The next record reuses the slot. Its field and the original string fit exactly in 64 MiB. In `own` the previous copy is still needed, so the third allocation stops at the expression creating that field.
+
+## Copy and update a byte array
+
+[The buffer example](examples/buffers.ceru) keeps the first byte of 港 and a snapshot taken before the second write.
+
+```cerune
+mut data: [u8] = array_repeat::<u8>(0, 3);
+data[0] = "港"[0];
+saved: = data;
+data[1] = 9;
+print(array_len(data)); // 3
+print(data[0]);         // 230
+print(saved[1]);        // 0
+```
+
+| Operation | What the generated program does |
+| --- | --- |
+| `array_repeat::<u8>(seed, count)` | Evaluate the seed and then the count, once each, even for zero elements. |
+| `array_len(data)`, `data[i]` | Read the existing storage. An index has type `i64`. |
+| `data[i] = expression;` | Check the index before evaluating the right side. An invalid index stops at `[i]`. |
+| `saved: = data;`, `edit(data)`, `return data;` | Copy the local array. Each copy can change independently. |
+
+In [the decimal formatter](src/width.ceru), `decimal_digits(12345)` allocates five elements and fills them from the right. Ribuné recompiles this function and checks that reading from the left gives `49 50 51 52 53`, the ASCII codes for `12345`.
+
+Following [Cerune's array memory limit](https://github.com/Cerune-Lang/Cerune/blob/master/docs/design/owned-arrays.en.md), each element counts as eight bytes. The 64 MiB limit allows 8,388,608 live elements. The payload occupies one physical byte per element. Array fields in records and enums, printing or comparing whole arrays and other element types remain future work.
 
 ## Read one byte at a time
 
@@ -270,7 +295,7 @@ Include one unguarded arm for each variant. Use `red: _` to ignore a field. All 
 
 [Ribuné’s instructions](src/ir.ceru) use `Calculate` for all four arithmetic operations. To multiply the current value by 4, the instruction pairs `Arithmetic::Multiply` with an `Operand::Literal` holding `4`. Passing a comparison such as `Relation::Equal` as the operator produces a type diagnostic at that argument.
 
-[The recompilation test](tests/compile.ceru) asks Ribuné to read this file and compile its own `callee` function, which finds calls among 19 kinds of instruction. Running the result returns the function number for `Call` and `-1` for `Load`, `Calculate`, `Print` and `Concat`.
+[The recompilation test](tests/compile.ceru) asks Ribuné to read this file and compile its own `callee` function, which finds calls among 23 kinds of instruction. Running the result returns the function number for `Call` and `-1` for `Load`, `Calculate`, `Print` and `Concat`.
 
 ## Compile functions from Ribuné itself
 
@@ -304,7 +329,7 @@ print(saved + join(mark(1), mark(seed()), mark(3), mark(4)));
 
 Between functions generated by Ribuné, arguments occupy one register per word in the order above. For five or more words the caller passes their address in `r11` and the callee copies them into its own frame.
 
-An `i64`, `u8`, `bool` or string address uses `rax`. For a named result type the caller reserves enough words for the larger of the arguments and the result, then passes the address in `r11`. The callee saves it and writes the result after reading all arguments. For `stack::frame(13, true)`, the saved address goes at `rsp+136` and the frame occupies 152 bytes.
+An `i64`, `u8`, `bool`, string address or byte array address uses `rax`. For a named result type the caller reserves enough words for the larger of the arguments and the result, then passes the address in `r11`. The callee saves it and writes the result after reading all arguments. For `stack::frame(13, true)`, the saved address goes at `rsp+136` and the frame occupies 152 bytes.
 
 A failed operation reports its reason and source location once and returns 1 in `edx`. If the first argument divides by zero, execution stops before any print in the second argument.
 
@@ -330,11 +355,11 @@ The first `continue;` spans bytes `138..147` with LF line endings. Look it up in
 | --- | --- |
 | [Parser tests](tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` compares instruction counts, spans and errors on four routes. |
 | [Registration](tests/configure.ceru) | Lists executables, working directories, timeouts and output limits for each phase. |
-| [Instruction comparison](tests/compile.ceru) | Run two Native builds of Ribuné and the released HIR, MIR, SSA and VM executors. Compare all assembly for 63 programs and diagnostics for 154 rejected inputs. Check that both builds refuse to overwrite an existing file. |
+| [Instruction comparison](tests/compile.ceru) | Run two Native builds of Ribuné and the released HIR, MIR, SSA and VM executors. Compare all assembly for 72 programs and diagnostics for 172 rejected inputs. Check that both builds refuse to overwrite an existing file. |
 | Clang | Assembles and links the output of the native Ribuné compiler. It provides an independent reference for future Cerune tools. |
-| [Execution comparison](tests/execute.ceru) | Runs 63 executables and compares output, exit status, failure reason and position with both the Rust compiler's default executor and expected results. |
+| [Execution comparison](tests/execute.ceru) | Runs 72 executables and compares output, exit status, failure reason and position with both the Rust compiler's default executor and expected results. |
 
-CI starts in a fresh directory and checks each report before proceeding.
+CI starts in a fresh directory. Each run can register up to 64 executables including the reference compiler. The first run saves successful exits in `completed.txt`. The second adds expected stops and writes the combined `verified.txt`.
 
 | Report | What to look for |
 | --- | --- |
@@ -433,7 +458,7 @@ For the [letter example](examples/letters.ceru), the test reads the string data 
 - Field defaults and comparison or display of whole values of named types remain future work. Compare or print individual fields such as `now.west.level` today.
 - A `fn` or `pub fn` takes zero to four parameters. Parameters and results can also use named types. Return at the end, in both arms of an `if`/`else` or in every arm of a `match`. Nesting of `if`, `else if`, `while`, `for` and `match` statements is limited to 24 levels. Top-level statements provide the entry point. Recursion and explicit `main` are unsupported. The expression parser allows 24 nested steps, counting entry into parentheses, arguments, field initializers, update bases, `match` expressions, subscripts, unary `-` and `!` and right operands.
 - For rejected input the compiler returns `ribune-v1 error`, a reason and a byte offset when applicable. Both a successful compilation and a reported input error return status 0. Callers use a fresh directory and check for both `ribune-v1 ok` and a new output file.
-- Ribuné can recompile fifteen functions, `Frame`, `Instruction`, `Effect` and the six instruction enums from seven of its own modules. The plan is to implement machine code and object generation in [Sashimi](https://github.com/Cerune-Lang/Sashimi) and linking in [Symnexa](https://github.com/Cerune-Lang/Symnexa) using Cerune. The check above uses both Cerune libraries. Clang still assembles and links the executable.
+- Ribuné can recompile sixteen functions, `Frame`, `Instruction`, `Effect` and the six instruction enums from seven of its own modules. The plan is to implement machine code and object generation in [Sashimi](https://github.com/Cerune-Lang/Sashimi) and linking in [Symnexa](https://github.com/Cerune-Lang/Symnexa) using Cerune. The check above uses both Cerune libraries. Clang still assembles and links the executable.
 - Ouroboros will manage generations, provenance, launch and time limits, and route selection.
 
 ## License

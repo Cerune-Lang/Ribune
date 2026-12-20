@@ -1,4 +1,5 @@
 import "ir.ceru" as ir;
+import "literal.ceru" as literal;
 import "width.ceru" as width;
 import "model.ceru" as p;
 import "layout.ceru" as layout;
@@ -9,16 +10,7 @@ import "std:string" as str;
 
 // Only nonnegative, parsed values and generated offsets reach the assembler.
 pub fn decimal(n: i64) -> string {
-    mut pos: = width::decimal_width(n);
-    mut digits: [u8] = array_repeat::<u8>(0u8, pos);
-    mut value: = n;
-    while true {
-        pos = pos - 1;
-        digits[pos] = u8(48 + value % 10);
-        value = value / 10;
-        if value == 0 { break; }
-    }
-    return str::from_utf8(digits);
+    return str::from_utf8(width::decimal_digits(n));
 }
 
 // Only decimal bytes reach the directive, even for quotes, NUL and newlines.
@@ -177,11 +169,26 @@ fn save_owner(slot: i64) -> string {
     return concat("  movq %r8, ", concat(decimal(8 * slot), "(%rbx)\n"));
 }
 
-fn joins(body: p::Body) -> bool {
+fn requirements(body: p::Body, previous: ir::Effect) -> ir::Effect {
+    mut needs: = previous;
     for (op: ir::Instruction in borrow body.code) {
-        if ir::effect(op.action).joins { return true; }
+        effect: = ir::effect(op.action);
+        needs = ir::Effect { callee: -1, strings: needs.strings || effect.strings,
+            arrays: needs.arrays || effect.arrays };
+        if needs.strings && needs.arrays { break; }
     }
-    return false;
+    return needs;
+}
+
+fn allocation(name: string, live: i64, label: string) -> string {
+    mut code: = concat("  leaq ", concat(decimal(8 * live), "(%rbx), %r11\n  call rb_"));
+    code = concat(code, concat(name, concat("\n  cmpl $1, %edx\n  je .Lcapacity", label)));
+    return concat(code, concat("\n  cmpl $2, %edx\n  je .Lnomemory", concat(label, "\n")));
+}
+
+fn allocation_errors(label: string, bytes: string, fail: string) -> string {
+    return concat(failure(concat("capacity", label), bytes, "allocation-limit-exceeded", fail),
+        failure(concat("nomemory", label), bytes, "allocation-failed", fail));
 }
 
 // Scalar results use rax. A failure already reported by the callee uses edx.
@@ -292,7 +299,8 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
             ir::Action::Mark { label: role, site: site } => {
                 text = concat(text, concat(concat(destination(role, site), suffix), ":\n"));
             },
-            ir::Action::Text { value: value } => {
+            ir::Action::Text { quote: quote } => {
+                value: = literal::read(body.text, quote, true).value;
                 text = concat(text, concat("  leaq .Ltext", concat(label, "(%rip), %rax\n")));
                 if managed { text = concat(text, "  xorl %r8d, %r8d\n"); }
                 data = concat(data, text_data(value, label));
@@ -303,11 +311,33 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
             },
             ir::Action::Concat { slot: slot } => {
                 text = concat(text, load(ir::Operand::Local { slot: slot }, "%r10"));
-                text = concat(text, concat("  leaq ", concat(decimal(8 * (slot + 1)), "(%rbx), %r11\n")));
-                text = concat(text, concat("  call rb_concat\n  cmpl $1, %edx\n  je .Lcapacity", label));
-                text = concat(text, concat("\n  cmpl $2, %edx\n  je .Lnomemory", concat(label, "\n")));
-                errors = concat(errors, failure(concat("capacity", label), bytes, "allocation-limit-exceeded", fail));
-                errors = concat(errors, failure(concat("nomemory", label), bytes, "allocation-failed", fail));
+                text = concat(text, allocation("concat", slot + 1, label));
+                errors = concat(errors, allocation_errors(label, bytes, fail));
+            },
+            ir::Action::RepeatBytes { slot: slot } => {
+                // Check count * 8 against i64::MAX before consulting available slots.
+                text = concat(text, concat("  testq %rax, %rax\n  js .Lnegative", label));
+                text = concat(text, concat("\n  movq %rax, %r10\n  shrq $60, %r10\n  jne .Lsize", concat(label, "\n")));
+                text = concat(text, load(ir::Operand::Local { slot: slot }, "%r10"));
+                text = concat(text, allocation("repeat", slot, label));
+                errors = concat(errors, failure(concat("negative", label), bytes, "array-length-out-of-range", fail));
+                errors = concat(errors, failure(concat("size", label), bytes, "allocation-size-overflow", fail));
+                errors = concat(errors, allocation_errors(label, bytes, fail));
+            },
+            ir::Action::CopyBytes { live: live } => {
+                text = concat(text, allocation("copy", live, label));
+                errors = concat(errors, allocation_errors(label, bytes, fail));
+            },
+            ir::Action::IndexBytes { slot: slot, read: read } => {
+                text = concat(text, load(ir::Operand::Local { slot: slot }, "%r10"));
+                text = concat(text, concat("  cmpq (%r10), %rax\n  jae .Lbounds", concat(label, "\n")));
+                if read { text = concat(text, "  movzbq 8(%r10,%rax), %rax\n"); }
+                errors = concat(errors, failure(concat("bounds", label), bytes, "array-index-out-of-bounds", fail));
+            },
+            ir::Action::WriteByte { slot: slot, index: index } => {
+                text = concat(text, load(ir::Operand::Local { slot: slot }, "%r10"));
+                text = concat(text, load(ir::Operand::Local { slot: index }, "%r11"));
+                text = concat(text, "  movb %al, 8(%r10,%r11)\n");
             },
             ir::Action::ByteAt { slot: slot } => {
                 // Unsigned comparison also rejects negative indices. Only read a
@@ -365,6 +395,7 @@ fn type_name(kind: i64) -> string {
     if kind == p::BOOL { return "bool"; }
     if kind == p::TEXT { return "string"; }
     if kind == p::BYTE { return "u8"; }
+    if kind == p::BYTES { return "[u8]"; }
     return decimal(kind);
 }
 
@@ -407,13 +438,14 @@ pub fn emit(program: p::Program, windows: bool) -> string {
         text = concat(text, concat(" source=", concat(program.files[link.target], "\n")));
     }
     text = concat(text, type_map(borrow program.types));
-    mut managed: = joins(program.entry);
+    mut needs: = requirements(program.entry, ir::Effect { callee: -1, strings: false, arrays: false });
     // The parser rejects recursion, so a call path visits each body at most once.
     mut roots: = program.entry.slots;
     for (body: p::Body in borrow program.functions) {
-        managed = managed || joins(body);
+        needs = requirements(body, needs);
         roots = roots + body.slots;
     }
+    managed: = needs.strings || needs.arrays;
     if managed { text = concat(text, heap::data(decimal(8 * roots))); }
     text = concat(text, emit_body(program.entry, windows, -1, 0, 0, "", borrow program.headers, borrow program.types, managed));
     mut base: = array_len(program.entry.code);
@@ -429,6 +461,6 @@ pub fn emit(program: p::Program, windows: bool) -> string {
             borrow program.headers, borrow program.types, managed));
         base = base + array_len(program.functions[i].code);
     }
-    if managed { text = concat(text, heap::runtime(windows)); }
+    if managed { text = concat(text, heap::runtime(windows, needs.strings, needs.arrays)); }
     return concat(text, rt::runtime(windows));
 }

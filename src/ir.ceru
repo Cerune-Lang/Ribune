@@ -17,10 +17,15 @@ pub enum Action {
     Compare { relation: Relation, input: Operand },
     Jump { test: Test, label: Label, site: i64 },
     Mark { label: Label, site: i64 },
-    Text { value: string },
+    // Opening quote in the original file. Parentheses may widen the instruction span.
+    Text { quote: i64 },
     ByteLen,
     Concat { slot: i64 },
     ByteAt { slot: i64 },
+    RepeatBytes { slot: i64 },
+    CopyBytes { live: i64 },
+    IndexBytes { slot: i64, read: bool },
+    WriteByte { slot: i64, index: i64 },
     ToByte { arithmetic: bool },
     Widen,
     Negate,
@@ -35,23 +40,27 @@ pub enum Action {
 // in that suffix is needed when this instruction begins.
 pub type Instruction { action: Action, start: i64, end: i64, clear_from: i64 }
 
-// Only user functions add edges to the call graph. Concat requests the
-// string heap even for a program with no user functions.
-pub type Effect { callee: i64, joins: bool }
+// Only user functions add edges to the call graph. Emit just the allocation
+// routines used by the program, including top-level expressions.
+pub type Effect { callee: i64, strings: bool, arrays: bool }
 
 pub fn effect(action: Action) -> Effect {
     match action {
         Action::Load { input: _ } => {},
         Action::Calculate { operator: _, input: _ } => {},
         Action::Store { slot: _ } => {},
-        Action::Call { id: id, first: _, count: _ } => { return Effect { callee: id, joins: false }; },
+        Action::Call { id: id, first: _, count: _ } => { return Effect { callee: id, strings: false, arrays: false }; },
         Action::Return { first: _ } => {},
         Action::Compare { relation: _, input: _ } => {},
         Action::Jump { test: _, label: _, site: _ } => {},
         Action::Mark { label: _, site: _ } => {},
-        Action::Text { value: _ } => {},
+        Action::Text { quote: _ } => {},
         Action::ByteLen {} => {},
-        Action::Concat { slot: _ } => { return Effect { callee: -1, joins: true }; },
+        Action::Concat { slot: _ } => { return Effect { callee: -1, strings: true, arrays: false }; },
+        Action::RepeatBytes { slot: _ } => { return Effect { callee: -1, strings: false, arrays: true }; },
+        Action::CopyBytes { live: _ } => { return Effect { callee: -1, strings: false, arrays: true }; },
+        Action::IndexBytes { slot: _, read: _ } => {},
+        Action::WriteByte { slot: _, index: _ } => {},
         Action::ByteAt { slot: _ } => {},
         Action::ToByte { arithmetic: _ } => {},
         Action::Widen {} => {},
@@ -61,7 +70,7 @@ pub fn effect(action: Action) -> Effect {
         Action::PrintBool {} => {},
         Action::Print {} => {},
     }
-    return Effect { callee: -1, joins: false };
+    return Effect { callee: -1, strings: false, arrays: false };
 }
 
 pub fn callee(action: Action) -> i64 {

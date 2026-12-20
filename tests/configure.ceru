@@ -53,11 +53,16 @@ fn main() -> void {
     second: = target("development", concat(dev, concat("/program", suffix)), root);
     builders: = concat(builder, concat(",", second));
     fs::write_new("compile.json", concat(prefix, concat(",", concat(builders, "]}"))), 32768);
-    mut execute: = prefix;
+    // Cerune allows at most 64 targets per launch, including the reference.
+    mut completed: = prefix;
+    mut stopped: = prefix;
     examples: = cases::programs();
     for (example: cases::Example in borrow examples) {
         file: = concat(folder, concat("/", concat(example.name, suffix)));
-        execute = concat(execute, concat(",", target(example.name, file, root)));
+        entry: = concat(",", target(example.name, file, root));
+        if example.reason == "" { completed = concat(completed, entry); }
+        else { stopped = concat(stopped, entry); }
     }
-    fs::write_new("execute.json", concat(execute, "]}"), 32768);
+    fs::write_new("completed.json", concat(completed, "]}"), 32768);
+    fs::write_new("stopped.json", concat(stopped, "]}"), 32768);
 }

@@ -51,6 +51,17 @@ pub fn identify(path: modules::Name, source: i64, borrow types: [m::Definition])
 
 pub fn read(text: string, pos: i64, source: i64, borrow imports: [m::Import],
         borrow types: [m::Definition], exposed: bool) -> Reference {
+    if lex::peek(text, pos) == 91 {
+        from: = lex::skip(text, pos + 1);
+        if tokens::word(text, from) != "u8" {
+            return Reference { kind: m::BYTES, at: from, error: "expected-u8" };
+        }
+        close: = lex::skip(text, from + 2);
+        if lex::peek(text, close) != 93 {
+            return Reference { kind: m::BYTES, at: close, error: "expected-close-bracket" };
+        }
+        return Reference { kind: m::BYTES, at: lex::skip(text, close + 1), error: "" };
+    }
     path: = modules::resolve(text, pos, source, borrow imports, borrow types);
     found: = identify(path, source, borrow types);
     if found.error != "" { return Reference { ..found, at: pos }; }
@@ -86,6 +97,7 @@ fn read_fields(text: string, from: i64, source: i64, exposed: bool,
         ref: = read(text, type_at, source, borrow imports, borrow types, exposed);
         pos = ref.at;
         if ref.error != "" { error = ref.error; break; }
+        if ref.kind == m::BYTES { error = "array-field-unsupported"; pos = type_at; break; }
         fields = array_append(fields, m::Field { name: name, at: at, type_at: type_at, kind: ref.kind, offset: 0 });
         if lex::peek(text, pos) == 125 { break; }
         if lex::peek(text, pos) != 44 { error = "expected-comma"; break; }

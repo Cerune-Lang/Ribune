@@ -31,6 +31,9 @@ pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
     mut writable: = false;
     mut slot: = -1;
     mut infer_type: = true;
+    mut prefix: = m::no_code();
+    mut scratch: = free;
+    mut index_slots: = free;
     mut kind: = m::INT;
     if (initializer || update) && (printing || returning) { return fail("expected-assignment", statement); }
     if printing {
@@ -76,17 +79,38 @@ pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
             slot = bindings[index].slot;
             kind = bindings[index].kind;
             infer_type = false;
+            if lex::peek(text, pos) == 91 {
+                if kind != m::BYTES { return fail("expected-byte-array", statement); }
+                if free >= 256 { return fail("frame-limit", pos); }
+                from: = lex::skip(text, pos + 1);
+                sub: = expr::parse(text, from, borrow bindings, borrow headers, source,
+                    borrow imports, borrow types, 1, free, 0, true);
+                if sub.error != "" { return fail(sub.error, sub.at); }
+                if sub.kind != m::INT && sub.kind != m::NUMBER { return fail("expected-i64", from); }
+                close: = lex::skip(text, sub.at);
+                if lex::peek(text, close) != 93 { return fail("expected-close-bracket", close); }
+                // A failed subscript stops before evaluating the value to write.
+                check: = ir::Action::IndexBytes { slot: slot, read: false };
+                prefix = array_append(sub.code, ir::Instruction { action: check, clear_from: -1, start: pos, end: close + 1 });
+                prefix = array_append(prefix, ir::Instruction { action: ir::Action::Store { slot: free },
+                    clear_from: -1, start: from, end: sub.at });
+                index_slots = sub.slots;
+                scratch = free + 1;
+                pos = lex::skip(text, close + 1);
+                kind = m::BYTE;
+            }
         }
         if lex::peek(text, pos) != 61 { return fail("expected-equals", pos); }
         pos = lex::skip(text, pos + 1);
     }
     if returning { kind = headers[id].result; }
-    part: = expr::resolve(expr::parse(text, pos, borrow bindings, borrow headers, source,
-        borrow imports, borrow types, 1, free, 0, true), kind);
+    mut part: = expr::resolve(expr::parse(text, pos, borrow bindings, borrow headers, source,
+        borrow imports, borrow types, 1, scratch, 0, true), kind);
+    if !printing { part = expr::own(part, pos, scratch); }
     if part.error != "" { return fail(part.error, part.at); }
     if returning && headers[id].result != part.kind { return fail("return-type", pos); }
     if !infer_type && kind != part.kind { return fail("binding-type", pos); }
-    if printing && part.kind >= 0 { return fail("expected-scalar", pos); }
+    if printing && (part.kind >= 0 || part.kind == m::BYTES) { return fail("expected-scalar", pos); }
     pos = lex::skip(text, part.at);
     if printing {
         if lex::peek(text, pos) != 41 { return fail("expected-operator-or-close-paren", pos); }
@@ -100,7 +124,14 @@ pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
     binding: = m::Binding { name: name, mutable: writable, start: name_at, slot: slot, kind: part.kind };
     mut slots: = part.slots;
     mut code: = m::no_code();
-    if printing || returning {
+    if array_len(prefix) > 0 {
+        if slots < index_slots { slots = index_slots; }
+        if array_len(prefix) + array_len(part.code) + 1 > 256 { return fail("instruction-limit", statement); }
+        code = prefix;
+        for (inst: ir::Instruction in borrow part.code) { code = array_append(code, inst); }
+        write: = ir::Action::WriteByte { slot: slot, index: free };
+        code = array_append(code, ir::Instruction { clear_from: -1, action: write, start: statement, end: end });
+    } else if printing || returning {
         mut last: ir::Action = ir::Action::Print {};
         if returning { last = ir::Action::Return { first: part.first }; }
         else if part.kind == m::BOOL { last = ir::Action::PrintBool {}; }

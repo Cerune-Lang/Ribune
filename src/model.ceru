@@ -8,6 +8,7 @@ pub const TEXT: i64 = -3;
 pub const BYTE: i64 = -4;
 // An expression made entirely of unsuffixed integer literals awaits its context.
 pub const NUMBER: i64 = -5;
+pub const BYTES: i64 = -6;
 pub type Field { name: string, at: i64, type_at: i64, kind: i64, offset: i64 }
 // A variant owns fields[first .. limit] in declaration order. All
 // variants start their payload one word after the tag.
@@ -40,7 +41,8 @@ pub type Header {
 }
 
 pub type Body {
-    code: [ir::Instruction], bindings: [Binding], slots: i64
+    // Each function retains its file's immutable bytes for literal decoding.
+    text: string, code: [ir::Instruction], bindings: [Binding], slots: i64
 }
 
 pub type Program {
@@ -57,7 +59,7 @@ pub fn no_bindings() -> [Binding] {
 }
 
 pub fn empty_body() -> Body {
-    return Body { code: no_code(), bindings: no_bindings(), slots: 0 };
+    return Body { text: "", code: no_code(), bindings: no_bindings(), slots: 0 };
 }
 
 pub fn lookup(borrow bindings: [Binding], name: string) -> i64 {
