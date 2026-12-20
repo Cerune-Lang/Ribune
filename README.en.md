@@ -303,11 +303,18 @@ The first `continue;` spans bytes `138..147` with LF line endings. Look it up in
 | --- | --- |
 | [Parser tests](tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` compares instruction counts, spans and errors on four routes. |
 | [Registration](tests/configure.ceru) | Lists executables, working directories, timeouts and output limits for each phase. |
-| [Instruction comparison](tests/compile.ceru) | Run two Native builds of Ribuné and the released HIR, MIR, SSA and VM executors. Compare all assembly for 54 programs and diagnostics for 145 rejected inputs. Check that both builds refuse to overwrite an existing file. |
+| [Instruction comparison](tests/compile.ceru) | Run two Native builds of Ribuné and the released HIR, MIR, SSA and VM executors. Compare all assembly for 55 programs and diagnostics for 146 rejected inputs. Check that both builds refuse to overwrite an existing file. |
 | Clang | Assembles and links the output of the native Ribuné compiler. It provides an independent reference for future Cerune tools. |
-| [Execution comparison](tests/execute.ceru) | Runs 54 executables and compares output, exit status, failure reason and position with both the Rust compiler's default executor and expected results. |
+| [Execution comparison](tests/execute.ceru) | Runs 55 executables and compares output, exit status, failure reason and position with both the Rust compiler's default executor and expected results. |
 
-Only a full pass creates `stage1/verified.txt`. CI starts in a fresh directory and fails if that file is missing.
+CI starts in a fresh directory and checks each report before proceeding.
+
+| Report | What to look for |
+| --- | --- |
+| `stage1/compiled.txt` | Appears after all assembly and diagnostic comparisons pass. If a comparison stops early, look for the input and route in the preceding log. |
+| `stage1/verified.txt` | One line per [test program](tests/cases.ceru) with the exit code and captured stdout. For runtime failures it includes the diagnostics from both Cerune and Ribuné. |
+
+In `bytechain`, the final `u8` in `255 + 1 - 1u8` determines the type of the first addition too. The report shows the earlier output `10\n` and both executions stopping at `255 + 1` (`bytes=16..21`).
 
 The input tests also feed nested type constructors and `match` expressions directly to both Native builds via `--check`. At 24 levels the two inputs produce 50 and 196 instructions respectively. At 25 levels Ribuné reports `expression-depth` at byte offsets 171 and 415. Cerune v0.11.0 itself limits delimiter nesting to 16 levels when reading source.
 

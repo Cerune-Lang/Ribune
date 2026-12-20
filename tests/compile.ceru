@@ -381,6 +381,7 @@ fn byte_cases() -> bool {
     if !check("byteconvert", "print(2);print(u8(256));", "5", "") { return false; }
     if !check("bytesmall", "print(3);print(u8(-1));", "5", "") { return false; }
     if !check("bytenested", "print(1);x:u8 = (255 + 1) - 1;print(x);", "10", "") { return false; }
+    if !check("bytechain", "print(10);print(255+1-1u8);", "8", "") { return false; }
     if !check("bytesub", "print(5);print(0u8-1u8);", "6", "") { return false; }
     if !check("byteops", "mut n:u8=1+2*3;print(n);n=255-n;print(n);print(n/2);print(i64(1+2*n));print(n>200);print(n==u8(248));", "44", "") { return false; }
     if !check("bytediv", "print(7);print(10u8/0u8);", "6", "") { return false; }
@@ -395,6 +396,7 @@ fn byte_cases() -> bool {
     if !check("bytenon", "print(1[0]);", "", "expected-string byte=7") { return false; }
     if !check("bytedouble", "print(\"a\"[0][1]);", "", "expected-string byte=12") { return false; }
     if !check("byteinside", "a:u8=256;", "", "literal-out-of-range byte=5") { return false; }
+    if !check("bytelate", "print(1+256+3u8);", "", "literal-out-of-range byte=8") { return false; }
     if !check("byteassign", "n: = 255;b:u8 = n;", "", "binding-type byte=16") { return false; }
     if !check("bytemax", "print(-9223372036854775809);", "", "literal-out-of-range byte=6") { return false; }
     if !check("bytesuffix", "print(1u8foo);", "", "integer-suffix byte=7") { return false; }
