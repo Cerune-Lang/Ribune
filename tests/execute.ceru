@@ -75,7 +75,7 @@ fn main() -> void {
     summary: = fs::read_text("compiled.txt", 128);
     if summary != test::summary() { return; }
     examples: = cases::programs();
-    if array_len(examples) != 55 { print("incomplete suite"); return; }
+    if array_len(examples) != 63 { print("incomplete suite"); return; }
     mut report: = summary;
     for (example: cases::Example in borrow examples) {
         line: = compare(example);

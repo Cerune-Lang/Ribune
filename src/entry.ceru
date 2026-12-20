@@ -1,0 +1,18 @@
+// Both ABIs enter a function with rsp % 16 == 8. Every call has 32 bytes
+// of outgoing space, including the Windows home area.
+pub fn start(windows: bool, frame: string, heap: bool) -> string {
+    mut name: = "main";
+    if heap { name = ".Lprogram"; }
+    prefix: = concat(".text\n.globl main\n", concat(name, ":\n  subq $"));
+    mut code: = concat(prefix, concat(frame, ", %rsp\n"));
+    if windows {
+        // Keep LF on both redirected streams. The descriptor mode is process-local.
+        code = concat(code, "  movl $1, %ecx\n  movl $32768, %edx\n  call _setmode\n  cmpl $-1, %eax\n  je .Lfail\n");
+        code = concat(code, "  movl $2, %ecx\n  movl $32768, %edx\n  call _setmode\n  cmpl $-1, %eax\n  je .Lfail\n");
+    }
+    return code;
+}
+
+pub fn finish(frame: string) -> string {
+    return concat("  xorl %eax, %eax\n.Lreturn:\n  addq $", concat(frame, ", %rsp\n  retq\n.Lfail:\n  movl $1, %eax\n  jmp .Lreturn\n"));
+}

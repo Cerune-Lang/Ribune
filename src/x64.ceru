@@ -3,6 +3,8 @@ import "width.ceru" as width;
 import "model.ceru" as p;
 import "layout.ceru" as layout;
 import "runtime.ceru" as rt;
+import "entry.ceru" as entry;
+import "heap.ceru" as heap;
 import "std:string" as str;
 
 // Only nonnegative, parsed values and generated offsets reach the assembler.
@@ -154,25 +156,44 @@ fn receive(windows: bool, words: i64) -> string {
     return text;
 }
 
-fn send_result(first: i64, words: i64, destination: i64) -> string {
+fn send_result(first: i64, words: i64, destination: i64, managed: bool) -> string {
     mut text: = concat("  movq ", concat(decimal(destination), "(%rsp), %r11\n"));
     for (mut j: = 0; j < words; j = j + 1) {
         text = concat(text, load(ir::Operand::Local { slot: first + j }, "%rax"));
         text = concat(text, concat("  movq %rax, ", concat(decimal(8 * j), "(%r11)\n")));
+        if managed && first != 0 {
+            text = concat(text, copy_owner(first + j));
+            text = concat(text, save_owner(j));
+        }
     }
     return text;
 }
 
+fn copy_owner(slot: i64) -> string {
+    return concat("  movq ", concat(decimal(8 * slot), "(%rbx), %r8\n"));
+}
+
+fn save_owner(slot: i64) -> string {
+    return concat("  movq %r8, ", concat(decimal(8 * slot), "(%rbx)\n"));
+}
+
+fn joins(body: p::Body) -> bool {
+    for (op: ir::Instruction in borrow body.code) {
+        if ir::effect(op.action).joins { return true; }
+    }
+    return false;
+}
+
 // Scalar results use rax. A failure already reported by the callee uses edx.
 fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, origin: string,
-        borrow headers: [p::Header], borrow types: [p::Definition]) -> string {
+        borrow headers: [p::Header], borrow types: [p::Definition], managed: bool) -> string {
     product: = id >= 0 && headers[id].result >= 0;
     storage: = layout::frame(body.slots, product);
     frame: = decimal(storage.bytes);
     mut text: = "";
     mut fail: = ".Lfail";
     if id < 0 {
-        text = rt::entry(windows, frame);
+        text = entry::start(windows, frame, managed);
     } else {
         fail = concat(fail, decimal(id));
         text = concat(".Lfn", concat(decimal(id), concat(":\n  subq $", concat(frame, ", %rsp\n"))));
@@ -201,8 +222,21 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
         bytes: = concat(span(op), origin);
         text = concat(text, concat("# rb ", concat(label, concat(" bytes=", concat(bytes, "\n")))));
         text = concat(text, concat(".Lrb", concat(label, ":\n")));
+        if managed && op.clear_from >= 0 && op.clear_from < body.slots {
+            text = concat(text, concat("  leaq ", concat(decimal(8 * op.clear_from), "(%rbx), %r10\n")));
+            text = concat(text, concat("  movl $", concat(decimal(body.slots - op.clear_from), ", %r11d\n")));
+            text = concat(text, "  call rb_clear\n");
+        }
         match op.action {
-            ir::Action::Load { input: input } => { text = concat(text, load(input, "%rax")); },
+            ir::Action::Load { input: input } => {
+                text = concat(text, load(input, "%rax"));
+                if managed {
+                    match input {
+                        ir::Operand::Local { slot: slot } => { text = concat(text, copy_owner(slot)); },
+                        ir::Operand::Literal { value: _ } => { text = concat(text, "  xorl %r8d, %r8d\n"); },
+                    }
+                }
+            },
             ir::Action::Calculate { operator: operator, input: input } => {
                 mut overflow: = "integer-overflow";
                 match operator {
@@ -226,17 +260,26 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
                         text = concat(text, load(ir::Operand::Local { slot: first + j }, argument(windows, j)));
                     }
                 }
+                // Reuse the caller's argument slots as the callee's first
+                // roots. The returned fields occupy the same range.
+                if managed && first > 0 {
+                    text = concat(text, concat("  addq $", concat(decimal(8 * first), ", %rbx\n")));
+                }
                 text = concat(text, concat("  call .Lfn", concat(decimal(target), "\n")));
+                if managed && first > 0 {
+                    text = concat(text, concat("  subq $", concat(decimal(8 * first), ", %rbx\n")));
+                }
                 text = concat(text, concat("  testl %edx, %edx\n  jne ", concat(fail, "\n")));
             },
             ir::Action::Return { first: first } => {
                 if product {
-                    text = concat(text, send_result(first, types[headers[id].result].words, storage.destination));
+                    text = concat(text, send_result(first, types[headers[id].result].words, storage.destination, managed));
                 }
                 text = concat(text, concat("  xorl %edx, %edx\n", restore(frame)));
             },
             ir::Action::Store { slot: slot } => {
                 text = concat(text, concat("  movq %rax, ", concat(position(slot), "(%rsp)\n")));
+                if managed { text = concat(text, save_owner(slot)); }
             },
             ir::Action::Compare { relation: relation, input: input } => {
                 text = concat(text, load(input, "%r10"));
@@ -251,9 +294,21 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
             },
             ir::Action::Text { value: value } => {
                 text = concat(text, concat("  leaq .Ltext", concat(label, "(%rip), %rax\n")));
+                if managed { text = concat(text, "  xorl %r8d, %r8d\n"); }
                 data = concat(data, text_data(value, label));
             },
-            ir::Action::ByteLen {} => { text = concat(text, "  movq (%rax), %rax\n"); },
+            ir::Action::ByteLen {} => {
+                text = concat(text, "  movq (%rax), %rax\n");
+                if managed { text = concat(text, "  xorl %r8d, %r8d\n"); }
+            },
+            ir::Action::Concat { slot: slot } => {
+                text = concat(text, load(ir::Operand::Local { slot: slot }, "%r10"));
+                text = concat(text, concat("  leaq ", concat(decimal(8 * (slot + 1)), "(%rbx), %r11\n")));
+                text = concat(text, concat("  call rb_concat\n  cmpl $1, %edx\n  je .Lcapacity", label));
+                text = concat(text, concat("\n  cmpl $2, %edx\n  je .Lnomemory", concat(label, "\n")));
+                errors = concat(errors, failure(concat("capacity", label), bytes, "allocation-limit-exceeded", fail));
+                errors = concat(errors, failure(concat("nomemory", label), bytes, "allocation-failed", fail));
+            },
             ir::Action::ByteAt { slot: slot } => {
                 // Unsigned comparison also rejects negative indices. Only read a
                 // payload byte if the index is strictly below the stored length.
@@ -277,6 +332,7 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
             ir::Action::TextEqual { input: input, invert: invert } => {
                 text = concat(text, load(input, "%r10"));
                 text = concat(text, "  call rb_text_equal\n");
+                if managed { text = concat(text, "  xorl %r8d, %r8d\n"); }
                 if invert { text = concat(text, "  xorq $1, %rax\n"); }
             },
             ir::Action::PrintText {} => {
@@ -291,7 +347,7 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
         }
     }
     if id < 0 {
-        text = concat(text, rt::finish(frame));
+        text = concat(text, entry::finish(frame));
     } else {
         text = concat(text, concat(fail, concat(":\n  movl $1, %edx\n", restore(frame))));
     }
@@ -351,7 +407,15 @@ pub fn emit(program: p::Program, windows: bool) -> string {
         text = concat(text, concat(" source=", concat(program.files[link.target], "\n")));
     }
     text = concat(text, type_map(borrow program.types));
-    text = concat(text, emit_body(program.entry, windows, -1, 0, 0, "", borrow program.headers, borrow program.types));
+    mut managed: = joins(program.entry);
+    // The parser rejects recursion, so a call path visits each body at most once.
+    mut roots: = program.entry.slots;
+    for (body: p::Body in borrow program.functions) {
+        managed = managed || joins(body);
+        roots = roots + body.slots;
+    }
+    if managed { text = concat(text, heap::data(decimal(8 * roots))); }
+    text = concat(text, emit_body(program.entry, windows, -1, 0, 0, "", borrow program.headers, borrow program.types, managed));
     mut base: = array_len(program.entry.code);
     for (i: i64, header: p::Header in borrow program.headers) {
         mut origin: = "";
@@ -362,8 +426,9 @@ pub fn emit(program: p::Program, windows: bool) -> string {
         text = concat(text, concat("# rb function=", concat(decimal(i), " name-bytes=")));
         text = concat(text, concat(decimal(header.name_at), concat("..", concat(decimal(end), concat(origin, "\n")))));
         text = concat(text, emit_body(program.functions[i], windows, i, base, header.source, origin,
-            borrow program.headers, borrow program.types));
+            borrow program.headers, borrow program.types, managed));
         base = base + array_len(program.functions[i].code);
     }
+    if managed { text = concat(text, heap::runtime(windows)); }
     return concat(text, rt::runtime(windows));
 }

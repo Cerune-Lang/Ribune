@@ -40,7 +40,7 @@ pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import],
         name_at: = lex::skip(text, pos + 2);
         name: = tokens::word(text, name_at);
         if !tokens::identifier(name) { return fail("expected-name", name_at); }
-        if name == "byte_len" || name == "u8" || name == "i64" { return fail("reserved-function", name_at); }
+        if name == "concat" || name == "byte_len" || name == "u8" || name == "i64" { return fail("reserved-function", name_at); }
         if name == "main" && source == 0 { return fail("explicit-main-unsupported", name_at); }
         if m::import_id(borrow imports, source, name) >= 0 { return fail("alias-conflict", name_at); }
         if m::function_id(borrow headers, source, name) >= 0 { return fail("duplicate-function", name_at); }

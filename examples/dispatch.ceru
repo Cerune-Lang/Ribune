@@ -1,0 +1,23 @@
+// Keep a copy of the first message while constructing the next one.
+type Message { body: string }
+
+fn part(order: i64, text: string) -> string {
+    print(order);
+    return text;
+}
+
+fn message(port: string, cargo: string) -> Message {
+    return Message { body: concat(port, concat("\0", cargo)) };
+}
+
+mut report: = message(part(1, "港"), part(2, "A"));
+saved: = report;
+report = message("", "B");
+print(saved.body);
+print(byte_len(saved.body));
+print(saved.body[3]);
+print(report.body == "\0B");
+print(concat("", "") == "");
+print(concat("e", "\u{301}") != "é");
+print(concat(part(3, "A"), concat(part(4, "B"), part(5, "\r\nC"))));
+print(true || concat(part(6, "x"), "y") == "");

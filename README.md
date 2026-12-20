@@ -144,6 +144,31 @@ print("é" == "e\u{301}");         // false
 
 [演算子を読む2関数](src/operator.ceru)も、この文字列を使います。試験では実際のソースから `spelling(60, 61)` で `"<="` を作り、`precedence` が優先順位 `4` を返すところまでコンパイルして実行します。
 
+## 2つの文字列をつなぐ
+
+[荷物の連絡票](examples/dispatch.ceru)は、港名と荷物の記号を NUL で区切ります。左の引数を一度評価し、その値を取っておいてから右を評価します。
+
+```cerune
+mut text: = concat("港", concat("\0", "A"));
+saved: = text;
+text = concat("", "B");
+print(byte_len(saved));  // 5
+print(saved[3]);         // 0
+print(text);             // B
+```
+
+Ribuné は [入口を作る2関数](src/entry.ceru) でも `concat` を使います。`emitmain` の試験ではこのファイルを Ribuné でコンパイルし、Linux と Windows の入口、終了時のスタックを戻す命令を出力します。行末の改行まで期待値と照合します。
+
+### どの文字列がメモリに残るか
+
+`Concat` 命令があるプログラムに[文字列用の処理](src/heap.ceru)を加えます。上の例では、`text` の代入後も `saved` が最初の5バイトを参照します。生成コードの `rbx` から始まる表が各変数や一時値の参照先を、`r8` が計算中の値の参照先を記録します。数値やリテラルの欄は 0 です。
+
+連結結果の本文の合計が 64 MiB を超えそうなとき、または空でない結果を作る要求が16,384回に達したとき、参照が残っている文字列に印を付け、残りを回収します。終了時には全件を解放します。回収後も上限を超えると `allocation-limit-exceeded`、OS 側のメモリ確保に失敗すると `allocation-failed` と、呼び出した式のバイト位置を報告します。
+
+[実行試験](tests/cases.ceru)の `growth` では、1バイトを毎回2倍にします。32 MiB の元の値を残したまま次の64 MiB を作ろうとした時点で、Cerune と同じ式で止まります。`stress` は古い値を回収しながら合計75 MiB 以上を処理し、最初に保存した2項目も読み出します。
+
+`reuse` では `if` の中で作った 32 MiB のコピーが、ブロックを抜けると回収の対象になります。同じ場所に次のレコードを作ると、元の文字列と新しい項目の合計がちょうど 64 MiB に収まります。`own` は前のコピーを後で使うため、3つ目の文字列を作る式で止まります。
+
 ## 文字列を1バイトずつ読む
 
 [添字の例](examples/byte_index.ceru)では、`"港\0A"` を先頭から読みます。「港」が3バイト、NUL と A がそれぞれ1バイトで、順に `230 184 175 0 65` が得られます。
@@ -245,7 +270,7 @@ match lamp {
 
 [Ribuné の命令](src/ir.ceru)では、四則演算を `Calculate` で表します。たとえば「今の値に 4 を掛ける」命令には、演算の種類 `Arithmetic::Multiply` と右辺 `Operand::Literal` の値 `4` を記録します。比較に使う `Relation::Equal` を演算の欄に渡すと、その位置で型の誤りを検出できます。
 
-[再コンパイルの試験](tests/compile.ceru)では、Ribuné 自身がこのファイルを読み、18種類の命令から関数呼出しを見つける `callee` をコンパイルします。実行すると `Call` では呼出し先の番号が、`Load`、`Calculate`、`Print` では `-1` が返ります。
+[再コンパイルの試験](tests/compile.ceru)では、Ribuné 自身がこのファイルを読み、19種類の命令から関数呼出しを見つける `callee` をコンパイルします。実行すると `Call` では呼出し先の番号が、`Load`、`Calculate`、`Print`、`Concat` では `-1` が返ります。
 
 ## 自分の計算式をコンパイルする
 
@@ -305,9 +330,9 @@ while の continue ─────────────▶ 条件
 | --- | --- |
 | [パーサーのテスト](tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` で命令数・位置・エラーを4経路で照合 |
 | [実行先の登録](tests/configure.ceru) | 生成と実行に必要なコマンド、作業場所、時間と出力量の上限を指定 |
-| [命令の比較](tests/compile.ceru) | 配布版と開発版の Cerune から作った2つの Native 版 Ribuné と、配布版の HIR・MIR・SSA・VM に同じ入力を渡します。55本のアセンブリ全文、147例の拒否理由と位置、既存ファイルへの上書き拒否を確認します。 |
+| [命令の比較](tests/compile.ceru) | 配布版と開発版の Cerune から作った2つの Native 版 Ribuné と、配布版の HIR・MIR・SSA・VM に同じ入力を渡します。63本のアセンブリ全文、154例の拒否理由と位置、既存ファイルへの上書き拒否を確認します。 |
 | Clang | Native 版 Ribuné が出力した命令を組み立ててリンク。今後の Cerune 製ツールと比較する基準 |
-| [実行の比較](tests/execute.ceru) | 55本の実行ファイルを起動。Rust 版 Cerune の通常実行と期待値の両方に対し、出力・終了状態・停止理由・位置を照合 |
+| [実行の比較](tests/execute.ceru) | 63本の実行ファイルを起動。Rust 版 Cerune の通常実行と期待値の両方に対し、出力・終了状態・停止理由・位置を照合 |
 
 CI は毎回新しいフォルダを使います。各段階で次のファイルができたことを確認してから先へ進みます。
 
@@ -359,6 +384,8 @@ cerune project release package --receipt target/stage1-verification.json --build
 | --- | --- |
 | [読取り](src/parser.ceru) | [型とフィールド](src/products.ceru)、[関数名と引数](src/functions.ceru)を先に読み、[宣言・再代入・表示・戻り](src/statement.ceru)や[列挙型のパターン](src/patterns.ceru)、分岐、反復を解析。[式](src/expr.ceru)では算術、大小比較、等値比較、論理積、論理和の順に優先。空白、`//` と `/* ... */` のコメントを読み飛ばし、元の UTF-8 バイト位置を記録 |
 | [命令選択](src/x64.ceru) | `program.s` の `# rb 1 bytes=40..46` は港の例の `15 + 5`。直後の `addq` で加算し、`jo` で桁あふれを検出 |
+| [入口と終了](src/entry.ceru) | 実行時にスタックを確保し、終了コードを返す。Windows では出力の LF を保つ |
+| [文字列の連結](src/heap.ceru) | 入力をバイト数どおりにコピーし、変数や式から参照できる文字列を残す |
 | [表示](src/runtime.ceru) | 整数は10進表記、真偽値は `true` または `false`、文字列は UTF-8 で表示。Windows の `_write` と Linux の `write` で短い書込みの残りを送る |
 
 [桁あふれの例](examples/overflow.ceru)は `7` を表示し、標準エラーに `ribune-v1 integer-overflow bytes=16..39` を書いて終了コード1で止まります。位置は先頭を0として、末尾のバイトを含まない範囲です。
@@ -402,11 +429,11 @@ Windows     40..46       15 + 5         54                145
 
 - 読込みは `input.ceru`（UTF-8、16 KiB まで）、出力は新規の `program.s`（128 KiB まで）。整数リテラルは十進表記の `i64` と `u8` に対応します。トップレベルと全関数を合わせて、分岐先のラベルを含めて計256命令までです。名前はASCII の英字または `_` で始まり、2文字目からは数字も使えます。
 - `type` と `enum` の項目には `i64`、`u8`、`bool`、`string`、ほかの名前付きの型を使えます。同じ定義を再公開した型は同じ型です。定義元が異なると、名前と項目が同じでも型検査で止まります。公開する関数や型で使う名前付きの型も公開します。1つの型と、関数ごとの引数・変数・一時値の合計はそれぞれ256語までです。1語は8バイトです。
-- `string` はリテラルから作り、引数や戻り値、項目に使えます。連結、実行時に長さが決まる文字列は今後の課題です。
+- `string` はリテラルや `concat` で作り、引数、戻り値、項目に使えます。文字列用の上限は現在 64 MiB 固定です。
 - 項目の既定値や、名前付きの型の値全体を比較・表示する機能は今後の課題です。現在は `now.west.level` のように項目を取り出して比較・表示します。
 - `fn` と `pub fn` の引数は0〜4個で、引数と戻り値に名前付きの型も使えます。関数の末尾か、`if` と `else` の両方、または `match` の全ての枝に `return` を書きます。`if`・`else if`・`while`・`for`・`match` 文 は24段まで入れ子にできます。入口にはトップレベルの文を使います。再帰と明示的な `main` は対象外です。式を読むときの再帰は、括弧の中、引数、フィールドの値、更新元、`match` 式、添字、単項 `-` や `!` の後、二項演算の右辺に入るたびに1段と数え、24段までです。
 - 入力の誤りは `ribune-v1 error` と理由、該当するバイト位置で返します。コンパイラが結果を返したときの終了コードは成功・入力エラーともに0です。呼出し元は新しい作業フォルダで `ribune-v1 ok` と出力ファイルの両方を確認します。
-- 自身の6モジュールにある12関数、`Frame` 型、`Instruction` 型と命令を表す6つの `enum` を再コンパイルできます。機械語と Object の生成は [Sashimi](https://github.com/Cerune-Lang/Sashimi)、リンクは [Symnexa](https://github.com/Cerune-Lang/Symnexa) の Cerune 実装で担う計画です。現在、上の照合には両ライブラリの Cerune 版を使い、実行ファイルの組立てとリンクには Clang を使います。
+- 自身の7モジュールにある15関数、`Frame` 型、`Instruction` 型、`Effect` 型と命令を表す6つの `enum` を再コンパイルできます。機械語と Object の生成は [Sashimi](https://github.com/Cerune-Lang/Sashimi)、リンクは [Symnexa](https://github.com/Cerune-Lang/Symnexa) の Cerune 実装で担う計画です。現在、上の照合には両ライブラリの Cerune 版を使い、実行ファイルの組立てとリンクには Clang を使います。
 - Ouroboros では世代管理、生成履歴、起動回数や時間の上限、比較経路の選択を扱います。
 
 ## ライセンス

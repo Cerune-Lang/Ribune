@@ -28,7 +28,21 @@ pub fn programs() -> [Example] {
     }
     mut lines: = "";
     for (mut i: = 0; i < 128; i = i + 1) { lines = concat(lines, "1\n"); }
+    powers: = "1\n2\n4\n8\n16\n32\n64\n128\n256\n512\n1024\n2048\n4096\n8192\n16384\n32768\n65536\n131072\n262144\n524288\n1048576\n2097152\n4194304\n8388608\n16777216\n33554432\n";
+    linux: = ".text\n.globl main\nmain:\n  subq $40, %rsp\n\n";
+    mut windows: = ".text\n.globl main\n.Lprogram:\n  subq $56, %rsp\n";
+    windows = concat(windows, "  movl $1, %ecx\n  movl $32768, %edx\n  call _setmode\n  cmpl $-1, %eax\n  je .Lfail\n");
+    windows = concat(windows, "  movl $2, %ecx\n  movl $32768, %edx\n  call _setmode\n  cmpl $-1, %eax\n  je .Lfail\n\n");
+    finish: = "  xorl %eax, %eax\n.Lreturn:\n  addq $56, %rsp\n  retq\n.Lfail:\n  movl $1, %eax\n  jmp .Lreturn\n\n";
     return array_copy([
+        completed("dispatch", "1\n2\n港\0A\n5\n0\ntrue\ntrue\ntrue\n3\n4\n5\nAB\r\nC\ntrue\n"),
+        completed("emitmain", concat(linux, concat(windows, finish))),
+        stopped("joinstop", "2\n3\n0\n", "division-by-zero", "3", "38..41"),
+        completed("reuse", "33554432\n33554432\n"),
+        stopped("own", "", "allocation-limit-exceeded", "22", "132..145"),
+        stopped("growth", powers, "allocation-limit-exceeded", "12", "93..111"),
+        completed("stress", "1048578\n98\nBA\n港\0B\n港\0BBA\n"),
+        completed("collect", ">AxBy\n"),
         completed("bytesample", "230\n184\n175\n0\n65\ntrue\n"),
         completed("bytetrivia", "230\n184\n175\n-1\n18\n-1\n"),
         completed("byteat", "230\n184\n175\n0\n255\n-1\n"),
@@ -52,7 +66,7 @@ pub fn programs() -> [Example] {
         completed("quotes", "1\n2\ntrue\nfalse\n4\ntrue\n5\n20\n\n.globl injected_label\ninjected_label:\t#\n"),
         stopped("strstop", "港\n", "division-by-zero", "3", "47..50"),
         completed("signals", "7\nfalse\n"),
-        completed("classifier", "7\n-1\n-1\n-1\n"),
+        completed("classifier", "7\n-1\n-1\n-1\n-1\n"),
         completed("guardorder", "1\n3\n4\n3\n"),
         stopped("stopmatch", "9\n", "division-by-zero", "25", "82..85"),
         completed("loopmatch", "4\n5\n"),

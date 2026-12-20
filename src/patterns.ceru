@@ -75,8 +75,8 @@ pub fn read(text: string, start: i64, state: State, borrow bindings: [m::Binding
     value: = ir::Operand::Literal { value: choice.tag };
     compare: = ir::Action::Compare { relation: ir::Relation::Equal {}, input: value };
     mut code: = m::no_code();
-    code = array_append(code, ir::Instruction { action: ir::Action::Load { input: local }, start: start, end: end });
-    code = array_append(code, ir::Instruction { action: compare, start: start, end: end });
+    code = array_append(code, ir::Instruction { clear_from: -1, action: ir::Action::Load { input: local }, start: start, end: end });
+    code = array_append(code, ir::Instruction { clear_from: -1, action: compare, start: start, end: end });
     code = array_append(code, m::jump(ir::Test::Zero {}, ir::Label::Otherwise {}, start, start, end));
     return Arm { state: State { ..state, arm: start, covered: covered },
         names: names, code: code, slots: 0, at: pos, error: "" };

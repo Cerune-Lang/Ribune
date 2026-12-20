@@ -105,7 +105,7 @@ pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
         if returning { last = ir::Action::Return { first: part.first }; }
         else if part.kind == m::BOOL { last = ir::Action::PrintBool {}; }
         else if part.kind == m::TEXT { last = ir::Action::PrintText {}; }
-        code = array_append(part.code, ir::Instruction { action: last, start: statement, end: end });
+        code = array_append(part.code, ir::Instruction { clear_from: -1, action: last, start: statement, end: end });
     } else {
         words: = m::words(borrow types, part.kind);
         if declare && slots < slot + words { slots = slot + words; }
