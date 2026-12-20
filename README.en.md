@@ -417,11 +417,12 @@ The [overflow example](examples/overflow.ceru) prints `7`, writes `ribune-v1 int
 
 ## Trace machine code back to an expression
 
-The [byte comparison project](Cerune.bytes.toml) uses the Cerune libraries from [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/651a66d51ddfba9ea11bcba77fb2033e8d22570d) and [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/8815585fb10ef1ca5f86157c80e7dbe21a3ba0ec). Counts exclude labels, which occupy no bytes.
+The [byte comparison project](Cerune.bytes.toml) uses the Cerune libraries from [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/6dfe177c6374b3011549725d7341f332566ead16) and [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/8815585fb10ef1ca5f86157c80e7dbe21a3ba0ec). Counts exclude labels, which occupy no bytes.
 
 | Test | Harbour | 13 variables | Calls | Beacons | Gates | Signals | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Operations checked | 7 | 52 | 32 | 48 | 63 | 64 | 266 |
+| Changed bytes | 87 | 429 | 305 | 403 | 392 | 468 | 2,084 |
 
 Compare the same expression in the `instruction-offsets-…` CI artifacts for the two targets.
 
@@ -434,8 +435,10 @@ Windows       40..46       15 + 5            54                145
 Source spans count UTF-8 bytes. On Windows, the instructions that disable output newline translation take 40 bytes before the expression in this example. The target column shows the destination of a call (including the print routine) and zero for a load or store.
 
 1. [The probe](tests/compile.ceru) appends label differences to a copy of the generated assembly. Clang resolves the offsets. Both hosts use ELF to extract the probe's `.text` bytes. The executable uses the original assembly.
-2. [The checker](tests/bytes.ceru) parses the source, asks Sashimi for the moves, argument register loads, additions, subtractions and comparisons, and uses Symnexa to calculate relative branch and call displacements. Short branches must also fit in a signed byte.
-3. The checker changes one byte at a time in a private copy for each of the 266 operations. The tests include offsets `rsp+120` and `rsp+128`, where the displacement grows from one to four bytes. It writes `bytes-ok.txt` only after detecting every change.
+2. [The checker](tests/bytes.ceru) parses the source and asks Symnexa to calculate the displacement from the end of each jump or call. It uses Sashimi to encode the complete instructions, including the register tests and jumps to the failure handler. A short branch must fit in a signed byte.
+3. For each of the 266 operations, the checker changes one byte at a time across its entire instruction sequence. It checks each operation's end against the next label and records the counts in `bytes-ok.txt` after detecting all 2,084 changes. This includes the change from a one-byte stack displacement at `rsp+120` to four bytes at `rsp+128`.
+
+For example, the [signals program](examples/signals.ceru) prints a value at source bytes `306..315`. In the Windows build, the call at 267 goes to the print routine at 602. The next instructions test `eax` and jump to 527 on failure. The `failure` column records that destination. Ribuné checks `edx` after calls to user functions.
 
 For the [`byteops` example](tests/compile.ceru), the checker reads six arithmetic operations from ELF on Linux and COFF on Windows. It changes each byte in turn and records how many changes it caught in `arithmetic-ok.txt`. For example, `n/2` spans source bytes `47..50`. The table gives offsets from `main`. The end of each range is the start of the next instruction.
 
@@ -446,7 +449,7 @@ For the [`byteops` example](tests/compile.ceru), the checker reads six arithmeti
 
 The divisor in this example is always 2. Two execution tests exercise the traps. `divmin` divides the minimum `i64` by −1 and `divzero` divides by zero. The tests compare the stop reason, source range and output up to the failure.
 
-The development compiler runs the checker. It uses `std:bytes::read_le` to read three four-byte offsets per row. They locate the instruction, its destination and the division by zero handler. The third field is zero for all other operations. [CI](.github/workflows/native.yml) checks out the manifests and Cerune sources from the commits above into `target/Sashimi` and `target/Symnexa`. [Cerune.lock](Cerune.lock) checks SHA-256 hashes including source line endings. For a local copy, keep the LF bytes stored in Git, for example with `git -c core.autocrlf=false archive`. The execution tests cover the platform-specific I/O routines.
+The development compiler runs the checker. It uses `std:bytes::read_le` to read three four-byte offsets per row. They locate the instruction, its destination and an optional error handler. The third field identifies a call or print failure or division by zero, and is zero when unused. [CI](.github/workflows/native.yml) checks out the manifests and Cerune sources from the commits above into `target/Sashimi` and `target/Symnexa`. [Cerune.lock](Cerune.lock) checks SHA-256 hashes including source line endings. For a local copy, keep the LF bytes stored in Git, for example with `git -c core.autocrlf=false archive`. The execution tests cover the platform-specific I/O routines.
 
 For the [letter example](examples/letters.ceru), the test reads the string data from the same object file that goes to the linker. It changes one byte at a time across the seven lengths, payloads and extra line feeds. `text-ok.txt` records each offset and length and the 92 changes detected. The `access` row counts detected single-byte changes in the machine code that reads, checks and widens the byte in `i64(text[index])`.
 

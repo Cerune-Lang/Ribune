@@ -41,7 +41,7 @@ jobs:
           GIT_CONFIG_VALUE_0: "false"
         with:
           repository: Cerune-Lang/Sashimi
-          ref: 651a66d51ddfba9ea11bcba77fb2033e8d22570d
+          ref: 6dfe177c6374b3011549725d7341f332566ead16
           path: target/Sashimi
           persist-credentials: false
           sparse-checkout-cone-mode: false

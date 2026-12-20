@@ -417,11 +417,12 @@ cerune project release package --receipt target/stage1-verification.json --build
 
 ## 機械語から元の式をたどる
 
-[機械語の試験](Cerune.bytes.toml)は [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/651a66d51ddfba9ea11bcba77fb2033e8d22570d) と [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/8815585fb10ef1ca5f86157c80e7dbe21a3ba0ec) の Cerune 製ライブラリを使います。位置を示すラベルは命令数から除きます。
+[機械語の試験](Cerune.bytes.toml)は [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/6dfe177c6374b3011549725d7341f332566ead16) と [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/8815585fb10ef1ca5f86157c80e7dbe21a3ba0ec) の Cerune 製ライブラリを使います。位置を示すラベルは命令数から除きます。
 
 | 試験 | 港 | 変数13個 | 関数呼出し | 灯り | 水門 | 信号灯 | 合計 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 照合する命令数 | 7 | 52 | 32 | 48 | 63 | 64 | 266 |
+| 1バイトずつ変えた回数 | 87 | 429 | 305 | 403 | 392 | 468 | 2,084 |
 
 CI の `instruction-offsets-…` に保存した表で、同じ式を2つのOS向けにコンパイルした結果を比べてみましょう。
 
@@ -434,8 +435,10 @@ Windows     40..46       15 + 5         54                145
 ソース位置は UTF-8 のバイト数で数えます。Windows では式の前に出力の改行変換を切る命令が入り、この例では機械語の位置が40バイト後ろにずれます。移動先の欄は、関数呼出しなら呼出し先、表示なら出力関数、値の読書きなら0です。
 
 1. [検査用のコピー](tests/compile.ceru) の末尾に、Clang が計算する命令と移動先の位置を付けます。両OSで同じ手順で取り出せるよう、このコピーは ELF の `.text` として読みます。実行ファイルには元のアセンブリを使います。
-2. [照合プログラム](tests/bytes.ceru) が元の式を読み、Sashimi で即値、変数の読書き、引数レジスタへの転送、加減算、比較の機械語を作り、Symnexa で分岐と呼出しの変位を計算します。短い分岐は符号付き8ビットに収まることも調べます。
-3. 266命令を一つずつ選び、コピーの1バイトを変更します。変数の保存先は `rsp+120` と `rsp+128` で変位が1バイトから4バイトに切り替わるところも調べます。すべての変更を検出したときだけ `bytes-ok.txt` に表を保存します。
+2. [照合プログラム](tests/bytes.ceru) が元の式を読み、Symnexa でジャンプや呼出しの直後から飛び先までの距離を求めます。短い分岐では符号付き8ビットに収まることを確認します。Sashimi は成否の判定や失敗時の分岐も含め、命令全体の機械語を作ります。
+3. 266命令に対応する機械語を、先頭から末尾まで1バイトずつ変えます。各命令の終わりを次のラベルと照合し、2,084回の変更をすべて検出すると `bytes-ok.txt` に位置と件数を保存します。変数の保存先が `rsp+120` から `rsp+128` に移ると、変位が1バイトから4バイトに変わるところも調べます。
+
+たとえば[信号灯の例](examples/signals.ceru)の `306..315` にある表示文は、Windows 版では位置267から位置602の出力関数を呼び出します。戻ったら `eax` を調べ、失敗したら位置527へ飛びます。表の `failure` 欄がこの飛び先です。利用者が書いた関数から戻ったときには `edx` を調べます。
 
 [算術の例](tests/compile.ceru) `byteops` では、四則演算6か所の機械語を Linux は ELF、Windows は COFF から読みます。各バイトを1か所ずつ変え、検出した数を `arithmetic-ok.txt` に記録します。たとえば `n/2` はソースの `47..50` にあります。次の表は `main` からのバイト数です。範囲の末尾は次の命令の先頭です。
 
@@ -448,7 +451,7 @@ Windows     40..46       15 + 5         54                145
 
 [手紙の例](examples/letters.ceru)では、実行ファイルを作る Object から文字列データも読みます。7個の文字列について、長さ、本文、表示用の改行の計92バイトを一つずつ変えて検出します。`text-ok.txt` には各文字列の開始位置と長さ、変更の検出数が残ります。`access` は `i64(text[index])` の読取りから拡張までの機械語を1バイトずつ変え、検出した数です。
 
-この検査は開発版で実行します。`std:bytes::read_le` で命令の位置、移動先、ゼロ除算時の移動先を各4バイトずつ読みます。除算以外では3番目の値は 0 です。[CI](.github/workflows/native.yml) は上記コミットから `target/Sashimi` と `target/Symnexa` に設定と Cerune ソースを取得します。[Cerune.lock](Cerune.lock) はソースの改行も含めて SHA-256 を照合します。手元で展開するときも、`git -c core.autocrlf=false archive` などで Git に記録された LF を保ってください。OS ごとの入出力は実行結果で確かめます。
+この検査は開発版で実行します。`std:bytes::read_le` で命令の位置、移動先、失敗時の移動先を各4バイトずつ読みます。3番目は関数呼出しや表示の失敗、またはゼロ除算のときの移動先です。使わない行には 0 が入ります。[CI](.github/workflows/native.yml) は上記コミットから `target/Sashimi` と `target/Symnexa` に設定と Cerune ソースを取得します。[Cerune.lock](Cerune.lock) はソースの改行も含めて SHA-256 を照合します。手元で展開するときも、`git -c core.autocrlf=false archive` などで Git に記録された LF を保ってください。OS ごとの入出力は実行結果で確かめます。
 
 ## 初版の範囲と次の段階
 
