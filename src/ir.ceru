@@ -31,7 +31,9 @@ pub enum Action {
     Print
 }
 
-pub type Instruction { action: Action, start: i64, end: i64 }
+// A nonnegative clear_from starts a fresh range of temporaries. No value
+// in that suffix is needed when this instruction begins.
+pub type Instruction { action: Action, start: i64, end: i64, clear_from: i64 }
 
 // Only user functions add edges to the call graph. Concat requests the
 // string heap even for a program with no user functions.

@@ -17,8 +17,10 @@ fn fail(reason: string, at: i64) -> Parsed {
 
 // base restores the visible names on exit. scope is the first name declared
 // in the body. In a for loop the initializer lies between base and scope.
+// first is the next free word before entering. A match arm keeps the
+// subject alive until the last arm has finished.
 type Block {
-    kind: string, start: i64, base: i64, scope: i64,
+    kind: string, start: i64, base: i64, scope: i64, first: i64,
     then_returns: bool, step: [ir::Instruction], selection: patterns::State
 }
 
@@ -51,7 +53,7 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
     mut product: = 0;
     mut cursor: = 0;
     mut returning: = false;
-    root: = Block { kind: "root", start: pos, base: 0, scope: 0, then_returns: false,
+    root: = Block { kind: "root", start: pos, base: 0, scope: 0, first: 0, then_returns: false,
         step: m::no_code(), selection: patterns::begin(0, 0, 0) };
     mut blocks: = array_repeat::<Block>(root, 25);
     mut depth: = 0;
@@ -79,6 +81,7 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
                 if !array_try_push(code, join) {
                     return fail("instruction-limit", pos);
                 }
+                free = block.selection.slot;
                 returning = block.then_returns;
                 depth = depth - 1;
                 pos = lex::skip(text, pos + 1);
@@ -105,6 +108,7 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
             if depth == 0 { return fail("unexpected-close-brace", pos); }
             block: = blocks[depth];
             names = array_copy_range(names, 0, block.base);
+            free = block.first;
             if !close_chain { pos = lex::skip(text, pos + 1); }
             close_chain = false;
             if block.kind == "arm" {
@@ -134,7 +138,7 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
                         if lex::peek(text, pos) != 123 { return fail("expected-block", pos); }
                         pos = lex::skip(text, pos + 1);
                     }
-                    blocks[depth] = Block { ..root, kind: kind, start: block.start, base: block.base,
+                    blocks[depth] = Block { ..root, kind: kind, start: block.start, base: block.base, first: free,
                         scope: block.base, then_returns: returning };
                     returning = false;
                     continue;
@@ -185,7 +189,7 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
             free = free + types[selected.kind].words;
             if slots < selected.slots { slots = selected.slots; }
             depth = depth + 1;
-            blocks[depth] = Block { ..root, kind: keyword, start: pos, base: array_len(names),
+            blocks[depth] = Block { ..root, kind: keyword, start: pos, base: array_len(names), first: free,
                 scope: array_len(names), then_returns: true, selection: state };
             pos = selected.at;
             continue;
@@ -210,6 +214,7 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
         if keyword == "if" || keyword == "while" || keyword == "for" {
             if depth == 24 { return fail("block-depth", pos); }
             base: = array_len(names);
+            first: = free;
             pos = lex::skip(text, pos + byte_len(keyword));
             if keyword == "for" {
                 if lex::peek(text, pos) != 40 { return fail("expected-open-paren", pos); }
@@ -257,7 +262,7 @@ fn body(file: modules::File, source: i64, borrow imports: [m::Import],
             }
             if lex::peek(text, pos) != 123 { return fail("expected-block", pos); }
             depth = depth + 1;
-            blocks[depth] = Block { ..root, kind: keyword, start: start, base: base, scope: array_len(names), step: step };
+            blocks[depth] = Block { ..root, kind: keyword, start: start, base: base, scope: array_len(names), first: first, step: step };
             pos = lex::skip(text, pos + 1);
             continue;
         }

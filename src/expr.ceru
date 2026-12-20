@@ -106,7 +106,7 @@ fn binary(operator: string, input: ir::Operand) -> ir::Action {
 }
 
 fn op(action: ir::Action, start: i64, end: i64) -> ir::Instruction {
-    return ir::Instruction { action: action, start: start, end: end };
+    return ir::Instruction { clear_from: -1, action: action, start: start, end: end };
 }
 
 fn save(slot: i64, start: i64, end: i64) -> ir::Instruction {
@@ -206,6 +206,9 @@ fn construct(text: string, start: i64, choice: products::Choice, borrow bindings
             if !present { return fail("missing-field", start); }
         }
     }
+    // An initializer may allocate before any field has been stored. Drop
+    // old owners in all reserved words, including a nested initializer's.
+    if array_len(code) > 0 { code[0] = ir::Instruction { ..code[0], clear_from: scratch }; }
     return Expr { wide_at: -1, code: code, at: pos + 1, slots: slots, plain: false, kind: kind, first: scratch,
         input: ir::Operand::Literal { value: 0 }, error: "" };
 }
@@ -332,7 +335,7 @@ fn prefix(text: string, start: i64, item: Expr, operator: i64) -> Expr {
     mut code: = item.code;
     if item.kind < 0 {
         last: = array_len(code) - 1;
-        code[last] = op(code[last].action, start, close + 1);
+        code[last] = ir::Instruction { ..code[last], start: start, end: close + 1 };
     }
     return Expr { ..item, at: close + 1, code: code };
 }
@@ -433,9 +436,7 @@ fn project(text: string, start: i64, base: Expr, borrow types: [m::Definition]) 
     return Expr { ..base, code: code, at: pos, plain: plain, kind: kind, first: first, input: input };
 }
 
-// Save the receiver before evaluating the index, which may call a function.
-// A missing byte gives -1 internally. Conversion owns the diagnostic span.
-// Both operations need the first value after evaluating the second.
+// Concat and byte indexing need the first value after evaluating the second.
 // Reserve one word for it, even when the right operand is a plain local.
 fn text_pair(left: Expr, right: Expr, start: i64, end: i64, scratch: i64, join: bool) -> Expr {
     mut code: = array_append(left.code, save(scratch, start, left.at));
@@ -449,6 +450,7 @@ fn text_pair(left: Expr, right: Expr, start: i64, end: i64, scratch: i64, join: 
         return Expr { ..left, code: code, at: end, slots: slots, plain: false };
     }
     if array_len(code) + 2 > 256 { return fail("instruction-limit", start); }
+    // A missing byte gives -1 internally. Conversion owns the diagnostic span.
     code = array_append(code, op(ir::Action::ByteAt { slot: scratch }, start, end));
     code = array_append(code, op(ir::Action::ToByte { arithmetic: false }, start, end));
     return Expr { ..left, kind: m::BYTE, code: code, at: end, slots: slots, plain: false };
@@ -530,7 +532,10 @@ fn chain(text: string, start: i64, first: Expr, first_at: i64, first_op: string,
             mut test: = ir::Test::Zero {};
             if operator == "||" { test = ir::Test::Nonzero {}; }
             jump: = m::jump(test, ir::Label::Short {}, at, at, at + 2);
-            if !array_try_push(code, jump) { return fail("instruction-limit", from); }
+            // Short-circuit tests use rax. The skipped left slot may
+            // still hold a string from an earlier expression.
+            edge: = ir::Instruction { ..jump, clear_from: scratch };
+            if !array_try_push(code, edge) { return fail("instruction-limit", from); }
             for (item: ir::Instruction in borrow right.code) {
                 if !array_try_push(code, item) { return fail("instruction-limit", from); }
             }

@@ -49,7 +49,7 @@ pub type Program {
 }
 
 pub fn no_code() -> [ir::Instruction] {
-    return array_repeat::<ir::Instruction>(ir::Instruction { action: ir::Action::Print {}, start: 0, end: 0 }, 0);
+    return array_repeat::<ir::Instruction>(ir::Instruction { clear_from: -1, action: ir::Action::Print {}, start: 0, end: 0 }, 0);
 }
 
 pub fn no_bindings() -> [Binding] {
@@ -84,9 +84,9 @@ pub fn function_id(borrow headers: [Header], source: i64, name: string) -> i64 {
 // Compiler-generated labels are unique by role and the UTF-8 position of
 // the source keyword or operator. A break can refer to its enclosing loop.
 pub fn mark(label: ir::Label, site: i64, at: i64) -> ir::Instruction {
-    return ir::Instruction { action: ir::Action::Mark { label: label, site: site }, start: at, end: at };
+    return ir::Instruction { clear_from: -1, action: ir::Action::Mark { label: label, site: site }, start: at, end: at };
 }
 
 pub fn jump(test: ir::Test, label: ir::Label, site: i64, start: i64, end: i64) -> ir::Instruction {
-    return ir::Instruction { action: ir::Action::Jump { test: test, label: label, site: site }, start: start, end: end };
+    return ir::Instruction { clear_from: -1, action: ir::Action::Jump { test: test, label: label, site: site }, start: start, end: end };
 }

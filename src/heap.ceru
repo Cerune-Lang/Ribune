@@ -58,5 +58,8 @@ pub fn runtime(windows: bool) -> string {
     mut code: = "main:\n  subq $56, %rsp\n  movq %rbx, 32(%rsp)\n  leaq .Lroots(%rip), %rbx\n";
     code = concat(code, "  call .Lprogram\n  movl %eax, 40(%rsp)\n  movq %rbx, %r11\n  xorl %r8d, %r8d\n");
     code = concat(code, "  call rb_collect\n  movl 40(%rsp), %eax\n  movq 32(%rsp), %rbx\n  addq $56, %rsp\n  retq\n");
+    // Only clear the current frame's unused suffix. Keep rax and r8
+    // intact across a short-circuit jump.
+    code = concat(code, "rb_clear:\n  movq $0, (%r10)\n  addq $8, %r10\n  decl %r11d\n  jne rb_clear\n  retq\n");
     return concat(code, concat(collect(windows), joiner(windows)));
 }

@@ -222,6 +222,11 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
         bytes: = concat(span(op), origin);
         text = concat(text, concat("# rb ", concat(label, concat(" bytes=", concat(bytes, "\n")))));
         text = concat(text, concat(".Lrb", concat(label, ":\n")));
+        if managed && op.clear_from >= 0 && op.clear_from < body.slots {
+            text = concat(text, concat("  leaq ", concat(decimal(8 * op.clear_from), "(%rbx), %r10\n")));
+            text = concat(text, concat("  movl $", concat(decimal(body.slots - op.clear_from), ", %r11d\n")));
+            text = concat(text, "  call rb_clear\n");
+        }
         match op.action {
             ir::Action::Load { input: input } => {
                 text = concat(text, load(input, "%rax"));

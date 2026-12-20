@@ -426,6 +426,10 @@ fn concat_cases() -> bool {
     if !check("emitmain", "import \"entry.ceru\" as rt;\nprint(rt::start(false,\"40\",false));\nprint(rt::start(true,\"56\",true));\nprint(rt::finish(\"56\"));\n", "66", "") { return false; }
     if !check("joinstop", "fn text(n:i64)->string{print(n);print(6/n);return \"A\";}print(concat(text(2),concat(text(0),text(3))));print(99);", "23", "") { return false; }
     if !check("growth", "mut text: = \"A\";\nfor (mut i: = 0; i < 26; i = i + 1) {\n    print(byte_len(text));\n    text = concat(text, text);\n}\n", "22", "") { return false; }
+    // A local from the previous block can expire before the first field
+    // of a new record is initialized. An outer binding must stay alive.
+    if !check("reuse", "type Box { s: string }\nmut v: = \"A\";\nfor (mut i: = 0; i < 25; i = i + 1) { v = concat(v, v); }\nif true { old: = concat(v, \"\"); print(byte_len(old)); }\nb: = Box { s: concat(v, \"\") };\nprint(byte_len(b.s));\n", "38", "") { return false; }
+    if !check("own", "type Box { s:string }\nmut v: = \"A\";\nfor (mut i: = 0; i < 25; i = i + 1) { v = concat(v, v); }\nfirst: = concat(v, \"\");\nb: = Box { s: concat(v, \"\") };\nprint(byte_len(first));\nprint(byte_len(b.s));\n", "35", "") { return false; }
     // The loop copies over 75 MiB while retaining two earlier fields.
     if !check("stress", "type Pair { a: string, b: string }\nfn pack(x:string,y:string)->Pair {\n    return Pair { a: concat(y, \"A\"), b: concat(x, y) };\n}\nfn join(x:string,y:string)->string { return concat(x,y); }\nmut t: = \"x\";\nfor (mut k: = 0; k < 20; k = k + 1) { t = concat(t,t); }\np: = pack(concat(\"港\",\"\\0\"),\"B\");\nmut u: = \"\";\nfor (mut i: = 0; i < 75; i = i + 1) {\n    u = join(t,concat(\"a\",\"b\"));\n}\nprint(byte_len(u));\nprint(u[1048577]);\nprint(p.a);\nprint(p.b);\nprint(concat(p.b, p.a));\n", "84", "") { return false; }
     // The outer concat runs at request 16384. Both nested results are live.

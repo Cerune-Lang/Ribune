@@ -167,6 +167,8 @@ Before a new request would put the total payload over 64 MiB, or after 16,384 re
 
 In the [execution tests](tests/cases.ceru), `growth` doubles a one-byte string repeatedly. It stops at the same expression as Cerune when the previous 32 MiB must stay alive while creating a 64 MiB result. The `stress` case processes over 75 MiB in total by reclaiming old strings, then reads two fields saved at the start.
 
+In `reuse` a 32 MiB copy becomes collectible on leaving an `if` block. The next record reuses the slot. Its field and the original string fit exactly in 64 MiB. In `own` the previous copy is still needed, so the third allocation stops at the expression creating that field.
+
 ## Read one byte at a time
 
 The [indexing example](examples/byte_index.ceru) reads `"港\0A"` from left to right. The three bytes of 港 followed by NUL and A give `230 184 175 0 65`.
@@ -328,9 +330,9 @@ The first `continue;` spans bytes `138..147` with LF line endings. Look it up in
 | --- | --- |
 | [Parser tests](tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` compares instruction counts, spans and errors on four routes. |
 | [Registration](tests/configure.ceru) | Lists executables, working directories, timeouts and output limits for each phase. |
-| [Instruction comparison](tests/compile.ceru) | Run two Native builds of Ribuné and the released HIR, MIR, SSA and VM executors. Compare all assembly for 61 programs and diagnostics for 154 rejected inputs. Check that both builds refuse to overwrite an existing file. |
+| [Instruction comparison](tests/compile.ceru) | Run two Native builds of Ribuné and the released HIR, MIR, SSA and VM executors. Compare all assembly for 63 programs and diagnostics for 154 rejected inputs. Check that both builds refuse to overwrite an existing file. |
 | Clang | Assembles and links the output of the native Ribuné compiler. It provides an independent reference for future Cerune tools. |
-| [Execution comparison](tests/execute.ceru) | Runs 61 executables and compares output, exit status, failure reason and position with both the Rust compiler's default executor and expected results. |
+| [Execution comparison](tests/execute.ceru) | Runs 63 executables and compares output, exit status, failure reason and position with both the Rust compiler's default executor and expected results. |
 
 CI starts in a fresh directory and checks each report before proceeding.
 

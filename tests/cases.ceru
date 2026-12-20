@@ -38,6 +38,8 @@ pub fn programs() -> [Example] {
         completed("dispatch", "1\n2\n港\0A\n5\n0\ntrue\ntrue\ntrue\n3\n4\n5\nAB\r\nC\ntrue\n"),
         completed("emitmain", concat(linux, concat(windows, finish))),
         stopped("joinstop", "2\n3\n0\n", "division-by-zero", "3", "38..41"),
+        completed("reuse", "33554432\n33554432\n"),
+        stopped("own", "", "allocation-limit-exceeded", "22", "132..145"),
         stopped("growth", powers, "allocation-limit-exceeded", "12", "93..111"),
         completed("stress", "1048578\n98\nBA\n港\0B\n港\0BBA\n"),
         completed("collect", ">AxBy\n"),
