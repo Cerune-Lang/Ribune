@@ -1,0 +1,62 @@
+// A generated program keeps one owner pointer per value slot. rbx points at
+// the current function's first owner. r8 follows the scalar in rax. A literal
+// or a number has owner zero, even if its bits match an allocation address.
+// Every entry in the list is [next, mark, length, payload..., LF].
+pub fn data(root_bytes: string) -> string {
+    mut text: = ".set rb_limit, 67108864\n.bss\n.p2align 3\n.Llist:\n  .quad 0\n.Llive:\n  .quad 0\n";
+    text = concat(text, ".Lrequests:\n  .quad 0\n.Lroots:\n  .zero ");
+    return concat(text, concat(root_bytes, "\n.Lend_roots:\n.text\n"));
+}
+
+// The caller-saved r11 points one past the last live slot. The right
+// operand is still in r8. Never follow a pointer from a discarded slot.
+fn collect(windows: bool) -> string {
+    mut code: = "rb_collect:\n  subq $40, %rsp\n  leaq .Lroots(%rip), %rcx\n";
+    code = concat(code, ".Lmark:\n  testq %r8, %r8\n  je .Ladvance\n  movq $1, 8(%r8)\n");
+    code = concat(code, ".Ladvance:\n  cmpq %r11, %rcx\n  jae .Lclear\n  movq (%rcx), %r8\n  addq $8, %rcx\n  jmp .Lmark\n");
+    code = concat(code, ".Lclear:\n  leaq .Lend_roots(%rip), %rdx\n.Ldiscard:\n  cmpq %rdx, %rcx\n  jae .Lsweep\n");
+    code = concat(code, "  movq $0, (%rcx)\n  addq $8, %rcx\n  jmp .Ldiscard\n");
+    code = concat(code, ".Lsweep:\n  leaq .Llist(%rip), %r10\n.Lvisit:\n  movq (%r10), %rax\n");
+    code = concat(code, "  testq %rax, %rax\n  je .Lswept\n  cmpq $0, 8(%rax)\n  je .Lfree\n");
+    code = concat(code, "  movq $0, 8(%rax)\n  movq %rax, %r10\n  jmp .Lvisit\n");
+    code = concat(code, ".Lfree:\n  movq 16(%rax), %rdx\n  subq %rdx, .Llive(%rip)\n");
+    code = concat(code, "  movq (%rax), %rdx\n  movq %rdx, (%r10)\n  movq %r10, 32(%rsp)\n");
+    if windows { code = concat(code, "  movq %rax, %rcx\n"); }
+    else { code = concat(code, "  movq %rax, %rdi\n"); }
+    code = concat(code, "  call free\n  movq 32(%rsp), %r10\n  jmp .Lvisit\n");
+    return concat(code, ".Lswept:\n  movq $0, .Lrequests(%rip)\n  addq $40, %rsp\n  retq\n");
+}
+
+// Input pointers in r10 and rax address the length fields. The maximum
+// request is twice the payload limit, so the size including headers fits.
+// Return edx=1 for the language limit and edx=2 for a failed allocation.
+fn joiner(windows: bool) -> string {
+    mut code: = "rb_concat:\n  subq $72, %rsp\n  movq %r10, 32(%rsp)\n  movq %rax, 40(%rsp)\n";
+    code = concat(code, "  movq (%r10), %rdx\n  addq (%rax), %rdx\n  jz .Ljoined\n  movq %rdx, 48(%rsp)\n");
+    // Sweep periodically even if all requests are tiny.
+    code = concat(code, "  incq .Lrequests(%rip)\n  cmpq $16384, .Lrequests(%rip)\n  jae .Lpressure\n");
+    code = concat(code, "  addq .Llive(%rip), %rdx\n  cmpq $rb_limit, %rdx\n  jbe .Lallocate\n");
+    code = concat(code, ".Lpressure:\n  call rb_collect\n  movq 48(%rsp), %rdx\n  addq .Llive(%rip), %rdx\n");
+    code = concat(code, "  cmpq $rb_limit, %rdx\n  ja .Lfull\n.Lallocate:\n  movq 48(%rsp), %rdx\n");
+    if windows { code = concat(code, "  leaq 25(%rdx), %rcx\n"); }
+    else { code = concat(code, "  leaq 25(%rdx), %rdi\n"); }
+    code = concat(code, "  call malloc\n  testq %rax, %rax\n  je .Lnomem\n  movq %rax, %r8\n");
+    code = concat(code, "  movq .Llist(%rip), %rdx\n  movq %rdx, (%rax)\n  movq %rax, .Llist(%rip)\n  movq $0, 8(%rax)\n");
+    code = concat(code, "  addq $16, %rax\n  movq 48(%rsp), %rdx\n  movq %rdx, (%rax)\n  addq %rdx, .Llive(%rip)\n");
+    // Preserve Windows nonvolatile registers. The second copy includes
+    // the display LF, the first excludes it. Neither scans for NUL.
+    code = concat(code, "  movq %rsi, 56(%rsp)\n  movq %rdi, 64(%rsp)\n  leaq 8(%rax), %rdi\n");
+    code = concat(code, "  movq 32(%rsp), %rsi\n  movq (%rsi), %rcx\n  addq $8, %rsi\n  rep movsb\n");
+    code = concat(code, "  movq 40(%rsp), %rsi\n  movq (%rsi), %rcx\n  incq %rcx\n  addq $8, %rsi\n  rep movsb\n");
+    code = concat(code, "  movq 56(%rsp), %rsi\n  movq 64(%rsp), %rdi\n.Ljoined:\n  xorl %edx, %edx\n  jmp .Lend_join\n");
+    code = concat(code, ".Lfull:\n  movl $1, %edx\n  jmp .Lend_join\n.Lnomem:\n  movl $2, %edx\n");
+    return concat(code, ".Lend_join:\n  addq $72, %rsp\n  retq\n");
+}
+
+// Release every remaining string on success and on reported failure.
+pub fn runtime(windows: bool) -> string {
+    mut code: = "main:\n  subq $56, %rsp\n  movq %rbx, 32(%rsp)\n  leaq .Lroots(%rip), %rbx\n";
+    code = concat(code, "  call .Lprogram\n  movl %eax, 40(%rsp)\n  movq %rbx, %r11\n  xorl %r8d, %r8d\n");
+    code = concat(code, "  call rb_collect\n  movl 40(%rsp), %eax\n  movq 32(%rsp), %rbx\n  addq $56, %rsp\n  retq\n");
+    return concat(code, concat(collect(windows), joiner(windows)));
+}
