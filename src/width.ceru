@@ -8,3 +8,17 @@ pub fn decimal_width(n: i64) -> i64 {
     }
     return count;
 }
+
+// Fill from the right. Reuse the quotient to obtain the final digit.
+pub fn decimal_digits(n: i64) -> [u8] {
+    mut pos: = decimal_width(n);
+    mut digits: [u8] = array_repeat::<u8>(0u8, pos);
+    mut value: = n;
+    while pos > 0 {
+        pos = pos - 1;
+        quotient: = value / 10;
+        digits[pos] = u8(48 + (value - quotient * 10));
+        value = quotient;
+    }
+    return digits;
+}

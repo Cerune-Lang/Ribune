@@ -233,11 +233,24 @@ jobs:
       - run: clang --target=${{ matrix.triple }} stage1/guarded-native.s -o stage1/guarded${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/classify-native.s -o stage1/classify${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/digits-native.s -o stage1/digits${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/buffers-native.s -o stage1/buffers${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/orderbytes-native.s -o stage1/orderbytes${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/reclaim-native.s -o stage1/reclaim${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/read-native.s -o stage1/read${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/negidx-native.s -o stage1/negidx${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/set-native.s -o stage1/set${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/negative-native.s -o stage1/negative${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/limit-native.s -o stage1/limit${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/big-native.s -o stage1/big${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/steps-native.s -o stage1/steps${{ matrix.suffix }}
-      - name: Compare output and failures with Cerune
+      - name: Compare completed programs with Cerune
         run: >-
-          cerune run-vm tests/execute.ceru --file-root stage1 --process-config stage1/execute.json
-          -- "${{ github.workspace }}/stage1"
+          cerune run-vm tests/execute.ceru --file-root stage1 --process-config stage1/completed.json
+          -- "${{ github.workspace }}/stage1" completed
+      - name: Compare stops, source ranges and prior output with Cerune
+        run: >-
+          cerune run-vm tests/execute.ceru --file-root stage1 --process-config stage1/stopped.json
+          -- "${{ github.workspace }}/stage1" stopped
       - uses: actions/upload-artifact@v7
         with:
           name: stage1-${{ matrix.triple }}-cerune-${{ steps.kit.outputs.version }}-${{ steps.kit.outputs.sha256 }}-${{ github.sha }}

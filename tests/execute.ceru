@@ -75,12 +75,17 @@ fn main() -> void {
     summary: = fs::read_text("compiled.txt", 128);
     if summary != test::summary() { return; }
     examples: = cases::programs();
-    if array_len(examples) != 63 { print("incomplete suite"); return; }
+    if array_len(examples) != 72 { print("incomplete suite"); return; }
+    phase: = test::arg(1);
+    if phase != "completed" && phase != "stopped" { print("expected completed or stopped"); return; }
     mut report: = summary;
+    if phase == "stopped" { report = fs::read_text("completed.txt", 65536); }
     for (example: cases::Example in borrow examples) {
+        if (example.reason == "") != (phase == "completed") { continue; }
         line: = compare(example);
         if line == "" { return; }
         report = concat(report, line);
     }
-    fs::write_new("verified.txt", report, 65536);
+    if phase == "completed" { fs::write_new("completed.txt", report, 65536); }
+    else { fs::write_new("verified.txt", report, 65536); }
 }

@@ -1,7 +1,7 @@
 import "std:string" as str;
 
 // Scan from the opening quote. All positions count original UTF-8 bytes.
-// Only the expression parser requests the decoded value.
+// Syntax checks scan escapes. Emission decodes the validated source once.
 pub type Literal { value: string, at: i64, error: string }
 type Escape { scalar: i64, next: i64 }
 

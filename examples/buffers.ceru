@@ -1,0 +1,21 @@
+fn fill() -> u8 { print(1); return 7; }
+fn count() -> i64 { print(2); return 0; }
+fn edit(input: [u8]) -> [u8] {
+    mut copy: = input;
+    copy[1] = 255;
+    return copy;
+}
+
+empty: = array_repeat::<u8>(fill(), count());
+print(array_len(empty));
+mut data: [u8] = array_repeat::<u8>(0, 3);
+data[0] = "港"[0];
+data[2] = 35 + 8;
+saved: = data;
+data[1] = 9;
+data = edit(data);
+print(data[0]);
+print(data[1]);
+print(saved[1]);
+print(data[2]);
+print(array_repeat::<u8>(42, 1)[0]);
