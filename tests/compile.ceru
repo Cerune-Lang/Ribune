@@ -34,7 +34,8 @@ fn contains(text: string, part: string) -> bool {
 }
 
 // Clang resolves these label differences after choosing short or near jumps.
-// Each unlinked probe row has three u32 offsets from main. Only division uses the third.
+// Each row records three u32 offsets from main. The third locates either
+// the zero-divisor handler or the failure path after a call or print.
 fn probe(file: string, source: string, native: string) -> void {
     program: = frontend::parse(source);
     // Linux finishes in .note.GNU-stack. Keep the offset table beside the code.
@@ -43,7 +44,7 @@ fn probe(file: string, source: string, native: string) -> void {
         label: = x64::decimal(i);
         text = concat(text, concat(".long .Lrb", concat(label, " - main, ")));
         mut target: = "main";
-        mut zero: = "main";
+        mut failure: = "main";
         match program.entry.code[i].action {
             ir::Action::Load { input: input } => {},
             ir::Action::Store { slot: slot } => {},
@@ -53,10 +54,10 @@ fn probe(file: string, source: string, native: string) -> void {
                     ir::Arithmetic::Add {} => {},
                     ir::Arithmetic::Subtract {} => {},
                     ir::Arithmetic::Multiply {} => {},
-                    ir::Arithmetic::Divide {} => { zero = concat(".Lzero", label); },
+                    ir::Arithmetic::Divide {} => { failure = concat(".Lzero", label); },
                 }
             },
-            ir::Action::Call { id: id, first: first, count: argc } => { target = concat(".Lfn", x64::decimal(id)); },
+            ir::Action::Call { id: id, first: first, count: argc } => { target = concat(".Lfn", x64::decimal(id)); failure = ".Lfail"; },
             ir::Action::Return { first: first } => { return; },
             ir::Action::Jump { test: branch, label: role, site: site } => { target = x64::destination(role, site); },
             ir::Action::Mark { label: role, site: site } => { target = x64::destination(role, site); },
@@ -74,10 +75,10 @@ fn probe(file: string, source: string, native: string) -> void {
             ir::Action::Negate {} => { target = concat(".Loverflow", label); },
             ir::Action::TextEqual { input: _, invert: _ } => { return; },
             ir::Action::PrintText {} => { return; },
-            ir::Action::PrintBool {} => { target = "rb_print_bool"; },
-            ir::Action::Print {} => { target = "rb_print"; },
+            ir::Action::PrintBool {} => { target = "rb_print_bool"; failure = ".Lfail"; },
+            ir::Action::Print {} => { target = "rb_print"; failure = ".Lfail"; },
         }
-        text = concat(text, concat(target, concat(" - main, ", concat(zero, " - main\n"))));
+        text = concat(text, concat(target, concat(" - main, ", concat(failure, " - main\n"))));
     }
     fs::write_new(file, text, 16384);
 }
