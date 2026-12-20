@@ -533,7 +533,7 @@ fn main() -> void {
     if !check("badtype", "fn f(n:bool)->i64{return n;}", "", "return-type byte=25") { return; }
     if !check("depth", "print((((((((((((((((((((((((((1))))))))))))))))))))))))));", "", "expression-depth byte=31") { return; }
     if !check("broken", "fn f()->i64{return 1;", "", "expected-close-brace byte=21") { return; }
-    if !check("entry", "fn main()->i64{return 0;}", "", "explicit-main-unsupported byte=3") { return; }
+    if !check("explicitmain", "fn main()->i64{return 0;}", "", "explicit-main-unsupported byte=3") { return; }
     if !check("badparam", "fn f(n:i64)->i64{n = 5;return n;}", "", "immutable-binding byte=17") { return; }
     mut full: = "";
     for (mut i: = 0; i < 128; i = i + 1) { full = concat(full, "print(1);"); }
