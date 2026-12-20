@@ -65,10 +65,7 @@ pub fn resolve(value: Expr, expected: i64) -> Expr {
         match inst.action {
             ir::Action::Load { input: _ } => {},
             ir::Action::Store { slot: _ } => {},
-            ir::Action::Add { input: _ } => { check = true; },
-            ir::Action::Subtract { input: _ } => { check = true; },
-            ir::Action::Multiply { input: _ } => { check = true; },
-            ir::Action::Divide { input: _ } => { check = true; },
+            ir::Action::Calculate { operator: _, input: _ } => { check = true; },
             ir::Action::Call { id: _, first: _, count: _ } => {},
             ir::Action::Compare { relation: _, input: _ } => {},
             ir::Action::Jump { test: _, label: _, site: _ } => {},
@@ -95,10 +92,10 @@ pub fn resolve(value: Expr, expected: i64) -> Expr {
 }
 
 fn binary(operator: string, input: ir::Operand) -> ir::Action {
-    if operator == "+" { return ir::Action::Add { input: input }; }
-    if operator == "-" { return ir::Action::Subtract { input: input }; }
-    if operator == "*" { return ir::Action::Multiply { input: input }; }
-    if operator == "/" { return ir::Action::Divide { input: input }; }
+    if operator == "+" { return ir::Action::Calculate { operator: ir::Arithmetic::Add {}, input: input }; }
+    if operator == "-" { return ir::Action::Calculate { operator: ir::Arithmetic::Subtract {}, input: input }; }
+    if operator == "*" { return ir::Action::Calculate { operator: ir::Arithmetic::Multiply {}, input: input }; }
+    if operator == "/" { return ir::Action::Calculate { operator: ir::Arithmetic::Divide {}, input: input }; }
     if operator == "==" { return ir::Action::Compare { relation: ir::Relation::Equal {}, input: input }; }
     if operator == "!=" { return ir::Action::Compare { relation: ir::Relation::NotEqual {}, input: input }; }
     if operator == "<" { return ir::Action::Compare { relation: ir::Relation::Less {}, input: input }; }

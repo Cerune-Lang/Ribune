@@ -50,12 +50,51 @@ fn load(input: ir::Operand, register: u8) -> isa::Instruction {
     }
 }
 
-fn arithmetic(borrow code: [u8], at: i64, target: i64, input: ir::Operand, op: isa::Instruction) -> bool {
-    next: = instruction(borrow code, at, load(input, 10u8));
-    jump: = instruction(borrow code, next, op);
-    if jump < 0 || jump + 2 > array_len(code) { return false; }
-    if code[jump] == 112 { return relative(borrow code, jump + 1, 1, target); }
-    return code[jump] == 15 && code[jump + 1] == 128 && relative(borrow code, jump + 2, 4, target);
+// JO, JE, JNE and JA may use a short or a near displacement.
+fn after_jump(borrow code: [u8], pos: i64, short: u8, target: i64) -> i64 {
+    if pos < 0 || pos + 2 > array_len(code) || target < 0 { return -1; }
+    if code[pos] == short && relative(borrow code, pos + 1, 1, target) { return pos + 2; }
+    if code[pos] == 15 && code[pos + 1] == short + 16 &&
+        relative(borrow code, pos + 2, 4, target) { return pos + 6; }
+    return -1;
+}
+
+// The two traps need distinct destinations. A divisor other than -1 skips the MIN check.
+fn division_end(borrow code: [u8], at: i64, overflow: i64, zero: i64, end: i64) -> i64 {
+    if end <= 0 || zero < end || zero == overflow { return -1; }
+    test: = instruction(borrow code, at, isa::Instruction::Test64 { src: 10u8, dst: 10u8 });
+    cmp: = after_jump(borrow code, test, 116u8, zero);
+    // cmpq $-1, %r10
+    if cmp < 0 || cmp + 4 > end || code[cmp] != 73 || code[cmp + 1] != 131 ||
+        code[cmp + 2] != 250 || code[cmp + 3] != 255 { return -1; }
+    // cqto (2 bytes) and idivq %r10 (3 bytes) finish the operation.
+    min: = after_jump(borrow code, cmp + 4, 117u8, end - 5);
+    compare: = instruction(borrow code, min, isa::Instruction::MovAbs64 { value: 9223372036854775808u64, dst: 11u8 });
+    branch: = instruction(borrow code, compare, isa::Instruction::Cmp64 { src: 11u8, dst: 0u8 });
+    extend: = after_jump(borrow code, branch, 116u8, overflow);
+    if extend != end - 5 { return -1; }
+    divide: = instruction(borrow code, extend, isa::Instruction::SignExtendRax {});
+    return instruction(borrow code, divide, isa::Instruction::SignedDiv64 { divisor: 10u8 });
+}
+
+fn arithmetic_end(borrow code: [u8], at: i64, operator: ir::Arithmetic, input: ir::Operand,
+    overflow: i64, zero: i64, end: i64) -> i64 {
+    pos: = instruction(borrow code, at, load(input, 10u8));
+    mut jump: = -1;
+    match operator {
+        ir::Arithmetic::Add {} => {
+            jump = instruction(borrow code, pos, isa::Instruction::Add64 { src: 10u8, dst: 0u8 });
+        },
+        ir::Arithmetic::Subtract {} => {
+            jump = instruction(borrow code, pos, isa::Instruction::Sub64 { src: 10u8, dst: 0u8 });
+        },
+        ir::Arithmetic::Multiply {} => {
+            jump = instruction(borrow code, pos, isa::Instruction::SignedMul64 { src: 10u8, dst: 0u8 });
+        },
+        ir::Arithmetic::Divide {} => { return division_end(borrow code, pos, overflow, zero, end); },
+    }
+    if zero != 0 { return -1; }
+    return after_jump(borrow code, jump, 112u8, overflow);
 }
 
 // Independently encode argument loads with Sashimi and locate the following call.
@@ -121,7 +160,7 @@ fn branch_field(borrow code: [u8], at: i64, target: i64, test: ir::Test) -> i64 
     return field;
 }
 
-fn check(op: ir::Instruction, borrow code: [u8], at: i64, target: i64, windows: bool) -> bool {
+fn check(op: ir::Instruction, borrow code: [u8], at: i64, target: i64, next: i64, windows: bool) -> bool {
     if at >= array_len(code) { return false; }
     match op.action {
         ir::Action::Load { input: input } => {
@@ -151,8 +190,6 @@ fn check(op: ir::Instruction, borrow code: [u8], at: i64, target: i64, windows: 
         ir::Action::PrintBool {} => {
             return code[at] == 232 && relative(borrow code, at + 1, 4, target);
         },
-        ir::Action::Multiply { input: input } => { return false; },
-        ir::Action::Divide { input: input } => { return false; },
         ir::Action::Return { first: first } => { return false; },
         ir::Action::Call { id: id, first: first, count: argc } => {
             pos: = call_at(borrow code, at, first, argc, windows);
@@ -161,11 +198,8 @@ fn check(op: ir::Instruction, borrow code: [u8], at: i64, target: i64, windows: 
         ir::Action::Print {} => {
             return code[at] == 232 && relative(borrow code, at + 1, 4, target);
         },
-        ir::Action::Add { input: input } => {
-            return arithmetic(borrow code, at, target, input, isa::Instruction::Add64 { src: 10u8, dst: 0u8 });
-        },
-        ir::Action::Subtract { input: input } => {
-            return arithmetic(borrow code, at, target, input, isa::Instruction::Sub64 { src: 10u8, dst: 0u8 });
+        ir::Action::Calculate { operator: operator, input: input } => {
+            return next > at && arithmetic_end(borrow code, at, operator, input, target, 0, next) == next;
         },
     }
 }
@@ -196,48 +230,56 @@ fn mutation(op: ir::Instruction, borrow code: [u8], at: i64, target: i64, window
         ir::Action::TextEqual { input: _, invert: _ } => { return -1; },
         ir::Action::PrintText {} => { return -1; },
         ir::Action::PrintBool {} => { return at + 1; },
-        ir::Action::Multiply { input: input } => { return -1; },
-        ir::Action::Divide { input: input } => { return -1; },
         ir::Action::Return { first: first } => { return -1; },
         ir::Action::Call { id: id, first: first, count: argc } => {
             return call_at(borrow code, at, first, argc, windows) + 1;
         },
         ir::Action::Print {} => { return at + 1; },
-        ir::Action::Add { input: input } => {
-            jump: = instruction(borrow code, at, load(input, 10u8)) + 3;
-            if code[jump] == 15 { return jump + 2; }
-            return jump + 1;
-        },
-        ir::Action::Subtract { input: input } => {
-            return instruction(borrow code, at, load(input, 10u8)) + 1;
+        ir::Action::Calculate { operator: operator, input: input } => {
+            match operator {
+                ir::Arithmetic::Add {} => {
+                    jump: = instruction(borrow code, at, load(input, 10u8)) + 3;
+                    if code[jump] == 15 { return jump + 2; }
+                    return jump + 1;
+                },
+                ir::Arithmetic::Subtract {} => {
+                    return instruction(borrow code, at, load(input, 10u8)) + 1;
+                },
+                ir::Arithmetic::Multiply {} => { return instruction(borrow code, at, load(input, 10u8)) + 2; },
+                ir::Arithmetic::Divide {} => { return -1; },
+            }
         },
     }
+}
+
+// probe() appends three little-endian u32 offsets per operation.
+const ROW: i64 = 12;
+
+fn offset(borrow data: [u8], field: i64) -> i64 {
+    opt::Option::<u64>::Some { value: n } = le::read_le(borrow data, field, 4) else { return -1; };
+    return i64(n);
 }
 
 fn verify(name: string, file: string, expected: i64, mutations: i64, windows: bool) -> string {
     program: = frontend::parse(fs::read_text(concat(name, ".ceru"), 16384));
     data: = binary::read_bytes(file, 16384);
     count: = array_len(program.entry.code);
-    table: = array_len(data) - 8 * count;
+    table: = array_len(data) - ROW * count;
     if program.error != "" || count != expected || table <= 0 { print("invalid probe"); return ""; }
     mut report: = concat(name, "\nsource-start source-end instruction target\n");
     mut previous: = -1;
     mut changed: = 0;
     mut trial: [u8] = data;
     for (mut i: = 0; i < count; i = i + 1) {
-        opt::Option::<u64>::Some { value: position } = le::read_le(borrow data, table + i * 8, 4) else {
-            print("invalid instruction position");
-            return "";
-        };
-        opt::Option::<u64>::Some { value: destination } = le::read_le(borrow data, table + i * 8 + 4, 4) else {
-            print("invalid target");
-            return "";
-        };
-        at: i64 = i64(position);
-        target: i64 = i64(destination);
+        row: = table + i * ROW;
+        at: = offset(borrow data, row);
+        target: = offset(borrow data, row + 4);
+        if target < 0 || offset(borrow data, row + 8) != 0 { print("invalid target"); return ""; }
         op: = program.entry.code[i];
         print([op.start, op.end, at, target]);
-        if at <= previous || !check(op, borrow data[0..table], at, target, windows) {
+        mut next: = table;
+        if i + 1 < count { next = offset(borrow data, row + ROW); }
+        if at <= previous || !check(op, borrow data[0..table], at, target, next, windows) {
             print("machine code mismatch");
             return "";
         }
@@ -247,7 +289,7 @@ fn verify(name: string, file: string, expected: i64, mutations: i64, windows: bo
         if change == -2 { continue; }
         if change < 0 || change >= table { return ""; }
         trial[change] = data[change] ^ 1;
-        if check(op, borrow trial[0..table], at, target, windows) {
+        if check(op, borrow trial[0..table], at, target, next, windows) {
             print("missed mutation at byte");
             print(change);
             return "";
@@ -288,16 +330,7 @@ fn access(borrow code: [u8], start: i64, end: i64, error: i64) -> bool {
     for (i: i64, byte: u8 in sequence) {
         if code[at + i] != byte { return false; }
     }
-    jump: = at + 26;
-    mut next: = jump + 2;
-    if code[jump] == 119 {
-        if !relative(borrow code, jump + 1, 1, error) { return false; }
-    } else {
-        if code[jump] != 15 || code[jump + 1] != 135 || !relative(borrow code, jump + 2, 4, error) {
-            return false;
-        }
-        next = jump + 6;
-    }
+    next: = after_jump(borrow code, at + 26, 119u8, error);
     return instruction(borrow code, next, isa::Instruction::Movzx8To64 { src: 0u8, dst: 0u8 }) == end;
 }
 
@@ -306,7 +339,7 @@ fn verify_access() -> i64 {
     // Select i64(text[index]) by its typed instructions in the offset table.
     program: = frontend::parse(fs::read_text("byteat.ceru", 16384));
     ops: = program.entry.code;
-    table: = array_len(data) - 8 * array_len(ops);
+    table: = array_len(data) - ROW * array_len(ops);
     if table <= 0 { return 0; }
     mut row: = -1;
     for (mut i: = 0; i + 3 < array_len(ops); i = i + 1) {
@@ -316,20 +349,15 @@ fn verify_access() -> i64 {
         if overflow || slot != 0 || ops[i].start != ops[i + 1].start || ops[i].end != ops[i + 1].end {
             return 0;
         }
-        row = table + 8 * i;
+        row = table + ROW * i;
         break;
     }
     if row < 0 { return 0; }
     // First instruction, first instruction after widening, conversion failure.
-    mut offsets: = [0, 0, 0];
-    for (i: i64, field: i64 in [0, 24, 12]) {
-        opt::Option::<u64>::Some { value: n } = le::read_le(borrow data, row + field, 4) else { return 0; };
-        offsets[i] = i64(n);
-    }
-    start: = offsets[0];
-    end: = offsets[1];
-    error: = offsets[2];
-    if start >= end || end > table || error >= table ||
+    start: = offset(borrow data, row);
+    end: = offset(borrow data, row + 3 * ROW);
+    error: = offset(borrow data, row + ROW + 4);
+    if start < 0 || start >= end || end > table || error < 0 || error >= table ||
         !access(borrow data[0..table], start, end, error) { return 0; }
     for (mut i: = start; i < end; i = i + 1) {
         data[i] = data[i] ^ 1;
@@ -368,7 +396,61 @@ fn verify_letters() -> bool {
     return true;
 }
 
+fn verify_arithmetic() -> bool {
+    program: = frontend::parse(fs::read_text("byteops.ceru", 16384));
+    mut data: = binary::read_bytes("arithmetic-probe.bin", 16384);
+    ops: = program.entry.code;
+    table: = array_len(data) - ROW * array_len(ops);
+    if program.error != "" || table <= 0 { return false; }
+    mut report: = "op source-start source-end instruction end overflow zero\n";
+    mut sequence: = "";
+    mut changed: = 0;
+    mut previous_end: = 0;
+    for (mut i: = 0; i + 1 < array_len(ops); i = i + 1) {
+        let ir::Action::Calculate { operator: operator, input: input } = ops[i].action else { continue; };
+        row: = table + ROW * i;
+        start: = offset(borrow data, row);
+        end: = offset(borrow data, row + ROW);
+        overflow: = offset(borrow data, row + 4);
+        zero: = offset(borrow data, row + 8);
+        if start < previous_end || start >= end || end > table || overflow < end ||
+            arithmetic_end(borrow data[0..table], start, operator, input, overflow, zero, end) != end {
+            print([ops[i].start, ops[i].end, start, end, overflow, zero]);
+            return false;
+        }
+        for (mut pos: = start; pos < end; pos = pos + 1) {
+            data[pos] = data[pos] ^ 1;
+            if arithmetic_end(borrow data[0..table], start, operator, input, overflow, zero, end) == end {
+                print("missed arithmetic mutation");
+                print(pos);
+                return false;
+            }
+            data[pos] = data[pos] ^ 1;
+            changed = changed + 1;
+        }
+        mut symbol: = "";
+        match operator {
+            ir::Arithmetic::Add {} => { symbol = "+"; },
+            ir::Arithmetic::Subtract {} => { symbol = "-"; },
+            ir::Arithmetic::Multiply {} => { symbol = "*"; },
+            ir::Arithmetic::Divide {} => { symbol = "/"; },
+        }
+        sequence = concat(sequence, symbol);
+        report = concat(report, concat(symbol, " "));
+        for (n: i64 in [ops[i].start, ops[i].end, start, end, overflow]) {
+            report = concat(report, concat(x64::decimal(n), " "));
+        }
+        report = concat(report, concat(x64::decimal(zero), "\n"));
+        previous_end = end;
+    }
+    // 1+2*3, 255-n, n/2, 1+2*n in evaluation order.
+    if sequence != "*+-/*+" { return false; }
+    fs::write_new("arithmetic-ok.txt", concat(report, concat("mutations ", concat(x64::decimal(changed), "\n"))), 1024);
+    return true;
+}
+
 fn main() -> void {
+    if !verify_arithmetic() { print("arithmetic mismatch"); return; }
     if !verify_letters() { print("string data mismatch"); return; }
     mut windows: = false;
     match env::arg(0) {

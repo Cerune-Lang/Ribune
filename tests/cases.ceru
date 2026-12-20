@@ -52,7 +52,7 @@ pub fn programs() -> [Example] {
         completed("quotes", "1\n2\ntrue\nfalse\n4\ntrue\n5\n20\n\n.globl injected_label\ninjected_label:\t#\n"),
         stopped("strstop", "港\n", "division-by-zero", "3", "47..50"),
         completed("signals", "7\nfalse\n"),
-        completed("classifier", "7\n-1\n-1\n"),
+        completed("classifier", "7\n-1\n-1\n-1\n"),
         completed("guardorder", "1\n3\n4\n3\n"),
         stopped("stopmatch", "9\n", "division-by-zero", "25", "82..85"),
         completed("loopmatch", "4\n5\n"),

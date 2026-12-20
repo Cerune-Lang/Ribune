@@ -203,22 +203,19 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
         text = concat(text, concat(".Lrb", concat(label, ":\n")));
         match op.action {
             ir::Action::Load { input: input } => { text = concat(text, load(input, "%rax")); },
-            ir::Action::Add { input: input } => {
-                text = concat(text, calculate(input, "addq", label));
-                errors = concat(errors, failure(concat("overflow", label), bytes, "integer-overflow", fail));
-            },
-            ir::Action::Subtract { input: input } => {
-                text = concat(text, calculate(input, "subq", label));
-                errors = concat(errors, failure(concat("overflow", label), bytes, "integer-overflow", fail));
-            },
-            ir::Action::Multiply { input: input } => {
-                text = concat(text, calculate(input, "imulq", label));
-                errors = concat(errors, failure(concat("overflow", label), bytes, "integer-overflow", fail));
-            },
-            ir::Action::Divide { input: input } => {
-                text = concat(text, divide(input, label));
-                errors = concat(errors, failure(concat("zero", label), bytes, "division-by-zero", fail));
-                errors = concat(errors, failure(concat("overflow", label), bytes, "division-overflow", fail));
+            ir::Action::Calculate { operator: operator, input: input } => {
+                mut overflow: = "integer-overflow";
+                match operator {
+                    ir::Arithmetic::Add {} => { text = concat(text, calculate(input, "addq", label)); },
+                    ir::Arithmetic::Subtract {} => { text = concat(text, calculate(input, "subq", label)); },
+                    ir::Arithmetic::Multiply {} => { text = concat(text, calculate(input, "imulq", label)); },
+                    ir::Arithmetic::Divide {} => {
+                        text = concat(text, divide(input, label));
+                        errors = concat(errors, failure(concat("zero", label), bytes, "division-by-zero", fail));
+                        overflow = "division-overflow";
+                    },
+                }
+                errors = concat(errors, failure(concat("overflow", label), bytes, overflow, fail));
             },
             ir::Action::Call { id: target, first: first, count: argc } => {
                 if argc > 4 || headers[target].result >= 0 {
