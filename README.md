@@ -18,7 +18,7 @@ print(9 - 12);
 ```text
 Cerune v0.11.0 ──▶ Ribuné A ──┐
                                ├─ 同じ input.ceru から作った program.s を照合
-Cerune 開発版 ───▶ Ribuné B ──┘
+Cerune v0.12.0 ──▶ Ribuné B ──┘
                                ↓
                          Clang で組立て・リンク
                                ↓
@@ -88,7 +88,7 @@ target/stage1/program --check < examples/beacons.ceru
 
 58は分岐先のラベル10個を含む内部命令数です。表示する値やアセンブリのサイズは通常の生成・実行で確認します。入力の上限は CR と LF を含む16 KiB です。改行を含めて上限ちょうどのときは次の読取りで EOF を確かめます。入力の読取りに失敗すると Cerune の入力診断で停止します。構文や型の誤りはファイル入力と同じ `ribune-v1 error` と位置で返します。
 
-[コメントの読み方](src/lex.ceru)は [Cerune 開発版](https://github.com/Cerune-Lang/Cerune/pull/589) に合わせています。`//` は行末まで、`/* ... */` は対応する `*/` まで読み飛ばします。[ループの試験](Cerune.test.toml)では、コメントに書いた `}` や入れ子の `/* // */` を読み飛ばし、元の13命令を保ちます。
+[コメントの読み方](src/lex.ceru)は [Cerune v0.12.0 の規則](https://github.com/Cerune-Lang/Cerune/pull/589) に合わせています。`//` は行末まで、`/* ... */` は対応する `*/` まで読み飛ばします。[ループの試験](Cerune.test.toml)では、コメントに書いた `}` や入れ子の `/* // */` を読み飛ばし、元の13命令を保ちます。
 
 ```cerune
 print(1); /* outer /* inner */
@@ -361,7 +361,7 @@ while の continue ─────────────▶ 条件
 | --- | --- |
 | [パーサーのテスト](tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` で命令数・位置・エラーを4経路で照合 |
 | [実行先の登録](tests/configure.ceru) | 生成と実行に必要なコマンド、作業場所、時間と出力量の上限を指定 |
-| [命令の比較](tests/compile.ceru) | 配布版と開発版の Cerune から作った2つの Native 版 Ribuné と、配布版の HIR・MIR・SSA・VM に同じ入力を渡します。81本のアセンブリ全文、178例の拒否理由と位置、既存ファイルへの上書き拒否を確認します。 |
+| [命令の比較](tests/compile.ceru) | Cerune v0.11.0 と v0.12.0 から作った2つの Native 版 Ribuné と、v0.11.0 の HIR・MIR・SSA・VM に同じ入力を渡します。81本のアセンブリ全文、178例の拒否理由と位置、既存ファイルへの上書き拒否を確認します。 |
 | Clang | Native 版 Ribuné が出力した命令を組み立ててリンク。今後の Cerune 製ツールと比較する基準 |
 | [実行の比較](tests/execute.ceru) | 81本の実行ファイルを起動。Rust 版 Cerune の通常実行と期待値の両方に対し、出力・終了状態・停止理由・位置を照合 |
 
@@ -386,28 +386,27 @@ CI は毎回新しいフォルダを使います。1回の起動で登録でき�
 cerune project release verify --manifest Cerune.toml --tests Cerune.test.toml --release Cerune.release.toml --target "$target" --allow-read . --build target/stage1 --receipt target/stage1-verification.json
 ```
 
-CI では [配布版](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.11.0)と[開発版](https://github.com/Cerune-Lang/Cerune/tree/a3860d60edfd74d2aa16657e3ec248f61acf3fac)から、同じ Ribuné のソースをそれぞれビルドします。どちらも第1世代です。
+CI では [v0.11.0](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.11.0)と[v0.12.0](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.12.0)から、同じ Ribuné のソースをそれぞれビルドします。どちらも第1世代です。
 
 | CI の成果物 | 読み方 |
 | --- | --- |
 | `stage1-…-cerune-…` | 配布キットの版と SHA-256、Ribuné のコミットを名前に含みます。 |
-| `stage1-…-dev-…` | ビルドに使った Cerune と Ribuné のコミットを順に示します。 |
-| `distribution-…` | 開発版の梱包・展開後の検証記録です。生成した `tar.gz` は CI の作業中だけ使います。 |
+| `distribution-…` | v0.12.0 での梱包・展開後の検証記録です。生成した `tar.gz` は CI の作業中だけ使います。 |
 | `compiler-inputs-…` | 両方の `project check --sources --json` を収録します。`sources.ribune.files` の名前と SHA-256 を比べると、どの入力が変わったか分かります。 |
 
-各検証記録の `candidate` には、入力一式の `source_sha256`、実行ファイルの `sha256`、実行結果の `observed` が入ります。入力にはコンパイラ同梱の標準モジュールも含まれます。例えば今回の開発版では `std:string` が更新され、`std:option` も読み込むため、Ribuné の各ファイルが一致しても入力全体のハッシュ値が変わります。
+各検証記録の `candidate` には、入力一式の `source_sha256`、実行ファイルの `sha256`、実行結果の `observed` が入ります。入力にはコンパイラ同梱の標準モジュールも含まれます。例えばv0.12.0では `std:string` が更新され、`std:option` も読み込むため、Ribuné の各ファイルが一致しても入力全体のハッシュ値が変わります。
 
 Windows で同じコンパイラを使って2回ビルドしたところ、PE ヘッダーの `TimeDateStamp` だけが変わりました。実行ファイルを照合するときは、そのビルドの検証記録にある `sha256` を使います。コンパイラの動作は、同じ入力から生成したアセンブリと診断で比べます。
 
 ### 展開したコンパイラを動かす
 
-Windows と Linux の CI では、開発版の Cerune で作った第1世代を梱包・展開し、`--check` をもう一度実行します。配布版 v0.11.0 は大きな生成記録の梱包に対応する前の版です。[Cerune #600](https://github.com/Cerune-Lang/Cerune/issues/600) の確認には上記の開発版を使います。
+Windows と Linux の CI では、Cerune v0.12.0 で作った第1世代を梱包・展開し、`--check` をもう一度実行します。配布版 v0.11.0 は大きな生成記録の梱包に対応する前の版です。[Cerune #600](https://github.com/Cerune-Lang/Cerune/issues/600) の確認には v0.12.0 を使います。
 
 ```sh
 cerune project release package --receipt target/stage1-verification.json --build target/stage1 --archive target/ribune.tar.gz --json
 ```
 
-上の例で開発版を使ってビルドと検証を済ませ、新しいアーカイブ名を指定します。`candidate.sha256` と `extracted.executable_sha256` が一致し、`extracted.observed.stdout` に `ribune-v1 checked instructions=13` が記録されます。CI は圧縮・展開に使う作業領域を解放してから、配布版でのビルドに進みます。
+上の例で v0.12.0 を使ってビルドと検証を済ませ、新しいアーカイブ名を指定します。`candidate.sha256` と `extracted.executable_sha256` が一致し、`extracted.observed.stdout` に `ribune-v1 checked instructions=13` が記録されます。CI は圧縮・展開に使う作業領域を解放してから、配布版でのビルドに進みます。
 
 ## ソース位置をたどる
 
@@ -459,7 +458,7 @@ Windows     40..46       15 + 5         54                145
 
 [手紙の例](examples/letters.ceru)では、実行ファイルを作る Object から文字列データも読みます。7個の文字列について、長さ、本文、表示用の改行の計92バイトを一つずつ変えて検出します。`text-ok.txt` には各文字列の開始位置と長さ、変更の検出数が残ります。`access` は `i64(text[index])` の読取りから拡張までの機械語を1バイトずつ変え、検出した数です。
 
-この検査は開発版で実行します。`std:bytes::read_le` で命令の位置、移動先、失敗時の移動先を各4バイトずつ読みます。3番目は関数呼出しや表示の失敗、または除算や剰余で除数が 0のときの移動先です。使わない行には 0 が入ります。[CI](.github/workflows/native.yml) は上記コミットから `target/Sashimi` と `target/Symnexa` に設定と Cerune ソースを取得します。[Cerune.lock](Cerune.lock) はソースの改行も含めて SHA-256 を照合します。手元で展開するときも、`git -c core.autocrlf=false archive` などで Git に記録された LF を保ってください。OS ごとの入出力は実行結果で確かめます。
+この検査は v0.12.0 で実行します。`std:bytes::read_le` で命令の位置、移動先、失敗時の移動先を各4バイトずつ読みます。3番目は関数呼出しや表示の失敗、または除算や剰余で除数が 0のときの移動先です。使わない行には 0 が入ります。[CI](.github/workflows/native.yml) は上記コミットから `target/Sashimi` と `target/Symnexa` に設定と Cerune ソースを取得します。[Cerune.lock](Cerune.lock) はソースの改行も含めて SHA-256 を照合します。手元で展開するときも、`git -c core.autocrlf=false archive` などで Git に記録された LF を保ってください。OS ごとの入出力は実行結果で確かめます。
 
 ## 初版の範囲と次の段階
 

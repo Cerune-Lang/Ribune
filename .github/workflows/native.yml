@@ -62,53 +62,44 @@ jobs:
           sparse-checkout: |
             /Cerune.toml
             /examples/pc32/**/*.ceru
-      - id: kit
-        uses: Cerune-Lang/setup-cerune@664badd0a1afaf8ac2e21f21433e4808cb8a173f
+      - id: current
+        uses: Cerune-Lang/setup-cerune@24c96657c764d3f2a61749d9f3815464ad10cae2
         with:
-          version: '0.11.0'
-      - name: Record the sources seen by the released compiler
-        run: cerune project check --manifest Cerune.toml --allow-read . --sources --json > target/release-sources.json
+          version: '0.12.0'
+      - name: Record the sources seen by Cerune v0.12.0
+        run: cerune project check --manifest Cerune.toml --allow-read . --sources --json > target/v012-sources.json
       - run: cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .
-      - id: compiler
-        uses: actions/checkout@v7
-        with:
-          repository: Cerune-Lang/Cerune
-          ref: a3860d60edfd74d2aa16657e3ec248f61acf3fac
-          path: target/Cerune
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1.98.0
-      - name: Build the pinned development compiler
+      - name: Build the same Ribuné sources with Cerune v0.12.0
         run: >-
-          cargo build --release --locked --manifest-path target/Cerune/Cargo.toml
-          --target-dir target/bootstrap --bin cerune
-      - name: Record the sources seen by the development compiler
-        run: >-
-          ./target/bootstrap/release/cerune${{ matrix.suffix }} project check
-          --manifest Cerune.toml --allow-read . --sources --json > target/development-sources.json
-      - name: Build the same Ribuné sources with the development compiler
-        run: >-
-          ./target/bootstrap/release/cerune${{ matrix.suffix }} project build native ribune
+          cerune project build native ribune
           --manifest Cerune.toml --allow-read . --target ${{ matrix.triple }}
-          --linker "${{ matrix.linker }}" -o target/stage1-dev
-      - name: Verify stage 1 built by the development compiler
+          --linker "${{ matrix.linker }}" -o target/stage1-v012
+      - name: Verify stage 1 built by Cerune v0.12.0
         run: >-
-          ./target/bootstrap/release/cerune${{ matrix.suffix }} project release verify
+          cerune project release verify
           --manifest Cerune.toml --tests Cerune.test.toml --release Cerune.release.toml
-          --target ${{ matrix.triple }} --allow-read . --build target/stage1-dev
-          --receipt target/stage1-dev-verification.json
+          --target ${{ matrix.triple }} --allow-read . --build target/stage1-v012
+          --receipt target/stage1-v012-verification.json
       # The archive round trip temporarily holds two extra copies of the
-      # build. Finish it before creating the released compiler's build.
-      - name: Package, extract and run the development build of Ribuné
+      # build. Finish it before creating the v0.11.0 build.
+      - name: Package, extract and run Ribuné built with Cerune v0.12.0
         run: >-
-          ./target/bootstrap/release/cerune${{ matrix.suffix }} project release package
-          --receipt target/stage1-dev-verification.json --build target/stage1-dev
+          cerune project release package
+          --receipt target/stage1-v012-verification.json --build target/stage1-v012
           --archive target/ribune.tar.gz --json > target/stage1-distribution.json
       - uses: actions/upload-artifact@v7
         with:
           name: distribution-${{ matrix.triple }}
           path: target/stage1-distribution.json
           if-no-files-found: error
-      - name: Build Ribuné with the released Cerune compiler
+      - id: kit
+        uses: Cerune-Lang/setup-cerune@24c96657c764d3f2a61749d9f3815464ad10cae2
+        with:
+          version: '0.11.0'
+      - name: Record the sources seen by Cerune v0.11.0
+        run: cerune project check --manifest Cerune.toml --allow-read . --sources --json > target/v011-sources.json
+      - run: cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .
+      - name: Build Ribuné with Cerune v0.11.0
         run: >-
           cerune project build native ribune --manifest Cerune.toml --allow-read .
           --target ${{ matrix.triple }} --linker "${{ matrix.linker }}" -o stage1
@@ -122,7 +113,7 @@ jobs:
           cerune run tests/configure.ceru --file-root stage1 -- ${{ matrix.triple }}
           "${{ github.workspace }}" "${{ steps.kit.outputs.cerune }}" "${{ github.workspace }}/stage1"
           "${{ steps.kit.outputs.kit }}/process-runtime/bin/cerune-process-supervisor"
-          "${{ github.workspace }}/target/stage1-dev"
+          "${{ github.workspace }}/target/stage1-v012"
       - name: Check both stage 1 builds, all five routes and rejected inputs
         run: >-
           cerune run-vm tests/compile.ceru --file-root stage1 --process-config stage1/compile.json
@@ -152,9 +143,12 @@ jobs:
       - run: ${{ matrix.objcopy }} --dump-section=.text=stage1/index-probe.bin stage1/index-probe.o stage1/index-copy.o
       - run: clang --target=${{ matrix.triple }} -c stage1/arithmetic-probe.s -o stage1/arithmetic-probe.o
       - run: ${{ matrix.objcopy }} --dump-section=.text=stage1/arithmetic-probe.bin stage1/arithmetic-probe.o stage1/arithmetic-copy.o
-      - name: Compare Clang bytes with the Cerune libraries
+      - name: Compare Clang bytes with the Cerune v0.12.0 libraries
+        shell: pwsh
+        env:
+          CERUNE_CURRENT: ${{ steps.current.outputs.cerune }}
         run: >-
-          ./target/bootstrap/release/cerune${{ matrix.suffix }} project run bytes
+          & $env:CERUNE_CURRENT project run bytes
           --manifest Cerune.bytes.toml --allow-read . --file-root stage1 -- ${{ matrix.triple }}
       - uses: actions/upload-artifact@v7
         with:
@@ -267,15 +261,15 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
-          name: stage1-${{ matrix.triple }}-dev-${{ steps.compiler.outputs.commit }}-${{ github.sha }}
-          path: target/stage1-dev-verification.json
+          name: stage1-${{ matrix.triple }}-cerune-${{ steps.current.outputs.version }}-${{ steps.current.outputs.sha256 }}-${{ github.sha }}
+          path: target/stage1-v012-verification.json
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: compiler-inputs-${{ matrix.triple }}
           path: |
-            target/release-sources.json
-            target/development-sources.json
+            target/v011-sources.json
+            target/v012-sources.json
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:

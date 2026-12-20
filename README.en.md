@@ -18,7 +18,7 @@ print(9 - 12);
 ```text
 Cerune v0.11.0 ──▶ Ribuné A ──┐
                                ├─ Compare program.s from the same input.ceru
-Cerune dev ──────▶ Ribuné B ──┘
+Cerune v0.12.0 ──▶ Ribuné B ──┘
                                ↓
                         Clang assembles and links
                                ↓
@@ -88,7 +88,7 @@ target/stage1/program --check < examples/beacons.ceru
 
 The 58 internal operations include ten labels. Use the regular build and execution steps to check assembly size and program output. The input limit is 16 KiB including CR and LF. When a newline fills the last byte, one more read checks for EOF. Input failures stop with a Cerune input diagnostic. Syntax and type errors use the same `ribune-v1 error` and source offset as file input.
 
-[Comment handling](src/lex.ceru) follows the [Cerune development version](https://github.com/Cerune-Lang/Cerune/pull/589). `//` runs to the end of the line. A block comment ends at the matching `*/`. The [loop test](Cerune.test.toml) puts a brace and a nested `/* // */` inside a comment. The loop still takes 13 operations.
+[Comment handling](src/lex.ceru) follows the [Cerune v0.12.0 comment rules](https://github.com/Cerune-Lang/Cerune/pull/589). `//` runs to the end of the line. A block comment ends at the matching `*/`. The [loop test](Cerune.test.toml) puts a brace and a nested `/* // */` inside a comment. The loop still takes 13 operations.
 
 ```cerune
 print(1); /* outer /* inner */
@@ -361,7 +361,7 @@ The first `continue;` spans bytes `138..147` with LF line endings. Look it up in
 | --- | --- |
 | [Parser tests](tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` compares instruction counts, spans and errors on four routes. |
 | [Registration](tests/configure.ceru) | Lists executables, working directories, timeouts and output limits for each phase. |
-| [Instruction comparison](tests/compile.ceru) | Run two Native builds of Ribuné and the released HIR, MIR, SSA and VM executors. Compare all assembly for 81 programs and diagnostics for 178 rejected inputs. Check that both builds refuse to overwrite an existing file. |
+| [Instruction comparison](tests/compile.ceru) | Run two Native builds of Ribuné and the v0.11.0 HIR, MIR, SSA and VM executors. Compare all assembly for 81 programs and diagnostics for 178 rejected inputs. Check that both builds refuse to overwrite an existing file. |
 | Clang | Assembles and links the output of the native Ribuné compiler. It provides an independent reference for future Cerune tools. |
 | [Execution comparison](tests/execute.ceru) | Runs 81 executables and compares output, exit status, failure reason and position with both the Rust compiler's default executor and expected results. |
 
@@ -386,28 +386,27 @@ The [verification plan](Cerune.release.toml) runs the parser suite, a loop, a mi
 cerune project release verify --manifest Cerune.toml --tests Cerune.test.toml --release Cerune.release.toml --target "$target" --allow-read . --build target/stage1 --receipt target/stage1-verification.json
 ```
 
-CI builds the same Ribuné sources twice, once with the [release](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.11.0) and once with a [pinned development compiler](https://github.com/Cerune-Lang/Cerune/tree/a3860d60edfd74d2aa16657e3ec248f61acf3fac). Both builds are stage 1.
+CI builds the same Ribuné sources twice, once with [v0.11.0](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.11.0) and once with [v0.12.0](https://github.com/Cerune-Lang/Cerune/releases/tag/v0.12.0). Both builds are stage 1.
 
 | CI artifact | What to look for |
 | --- | --- |
 | `stage1-…-cerune-…` | The name includes the released kit version, kit SHA-256 and Ribuné commit. |
-| `stage1-…-dev-…` | The name includes the Cerune and Ribuné commits in that order. |
-| `distribution-…` | Verification report after packaging and extracting the development build. The archive stays on the runner. |
+| `distribution-…` | Verification report after packaging and extracting the v0.12.0 build. The archive stays on the runner. |
 | `compiler-inputs-…` | Both `project check --sources --json` reports. Compare the names and SHA-256 hashes under `sources.ribune.files` to identify changed inputs. |
 
-Each receipt's `candidate` records the input digest in `source_sha256`, the executable digest in `sha256` and the result in `observed`. The inputs include bundled standard modules. For example, the pinned compiler has an updated `std:string` that also imports `std:option`. This changes the combined digest even when every Ribuné file matches.
+Each receipt's `candidate` records the input digest in `source_sha256`, the executable digest in `sha256` and the result in `observed`. The inputs include bundled standard modules. For example, v0.12.0 has an updated `std:string` that also imports `std:option`. This changes the combined digest even when every Ribuné file matches.
 
 In two local Windows builds with the same compiler, only `TimeDateStamp` in the PE header changed. Check the executable against the `sha256` in its own receipt. To compare compiler behavior, check the assembly and diagnostics produced for the same inputs.
 
 ### Run the extracted compiler
 
-On Windows and Linux, CI packages and extracts stage 1 built with the pinned development compiler and runs `--check` again. Cerune v0.11.0 predates support for packaging large reports. Use the pinned development compiler above to repeat the [Cerune #600](https://github.com/Cerune-Lang/Cerune/issues/600) check.
+On Windows and Linux, CI packages and extracts stage 1 built with Cerune v0.12.0 and runs `--check` again. Cerune v0.11.0 predates support for packaging large reports. Use Cerune v0.12.0 to repeat the [Cerune #600](https://github.com/Cerune-Lang/Cerune/issues/600) check.
 
 ```sh
 cerune project release package --receipt target/stage1-verification.json --build target/stage1 --archive target/ribune.tar.gz --json
 ```
 
-Build and verify with the development compiler as above, then supply a new archive name. Compare `candidate.sha256` with `extracted.executable_sha256` and look for `ribune-v1 checked instructions=13` in `extracted.observed.stdout`. CI frees the temporary packaging and extraction directories before starting the build with the released compiler.
+Build and verify with Cerune v0.12.0 as above, then supply a new archive name. Compare `candidate.sha256` with `extracted.executable_sha256` and look for `ribune-v1 checked instructions=13` in `extracted.observed.stdout`. CI frees the temporary packaging and extraction directories before starting the build with v0.11.0.
 
 ## Trace an expression
 
@@ -457,7 +456,7 @@ For the [`byteops` example](tests/compile.ceru), the checker reads seven arithme
 
 Dividing the minimum `i64` by −1 overflows, but its remainder is zero. For this divisor `%` returns zero without executing the division instruction. The `divmin`, `divzero` and `remzero` tests check the stop reason, expression span and prior output for overflow and for both operations with a zero divisor.
 
-The development compiler runs the checker. It uses `std:bytes::read_le` to read three four-byte offsets per row. They locate the instruction, its destination and an optional error handler. The third field identifies a call or print failure or a zero divisor in division or remainder, and is zero when unused. [CI](.github/workflows/native.yml) checks out the manifests and Cerune sources from the commits above into `target/Sashimi` and `target/Symnexa`. [Cerune.lock](Cerune.lock) checks SHA-256 hashes including source line endings. For a local copy, keep the LF bytes stored in Git, for example with `git -c core.autocrlf=false archive`. The execution tests cover the platform-specific I/O routines.
+Cerune v0.12.0 runs the checker. It uses `std:bytes::read_le` to read three four-byte offsets per row. They locate the instruction, its destination and an optional error handler. The third field identifies a call or print failure or a zero divisor in division or remainder, and is zero when unused. [CI](.github/workflows/native.yml) checks out the manifests and Cerune sources from the commits above into `target/Sashimi` and `target/Symnexa`. [Cerune.lock](Cerune.lock) checks SHA-256 hashes including source line endings. For a local copy, keep the LF bytes stored in Git, for example with `git -c core.autocrlf=false archive`. The execution tests cover the platform-specific I/O routines.
 
 For the [letter example](examples/letters.ceru), the test reads the string data from the same object file that goes to the linker. It changes one byte at a time across the seven lengths, payloads and extra line feeds. `text-ok.txt` records each offset and length and the 92 changes detected. The `access` row counts detected single-byte changes in the machine code that reads, checks and widens the byte in `i64(text[index])`.
 

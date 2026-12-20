@@ -8,9 +8,9 @@ import "../src/x64.ceru" as x64;
 fn compile(route: string, source: string, output: string) -> test::Result {
     triple: = test::arg(0);
     folder: = test::arg(1);
-    if route == "native" || route == "development" {
+    if route == "native" || route == "current" {
         mut tool: = "stage1";
-        if route == "development" { tool = "development"; }
+        if route == "current" { tool = "current"; }
         return test::run(tool, array_copy(["--cerune-runtime-v1", "--file-root", folder, "--", triple, source, output]));
     }
     mut command: = "run";
@@ -91,7 +91,7 @@ fn probe(file: string, source: string, native: string) -> void {
 fn check(name: string, source: string, instructions: string, reason: string) -> bool {
     file: = concat(name, ".ceru");
     fs::write_new(file, source, 16384);
-    routes: = ["native", "development", "hir", "mir", "ssa", "vm"];
+    routes: = ["native", "current", "hir", "mir", "ssa", "vm"];
     mut expected: = concat("ribune-v1 ok target=", concat(test::arg(0), concat(" instructions=", instructions)));
     if reason != "" { expected = concat("ribune-v1 error ", reason); }
     mut native: = "";
@@ -149,7 +149,7 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
     if name == "harbour" {
         if !contains(native, "# rb 1 bytes=40..46\n") { return false; }
         probe("probe.s", source, native);
-        for (route: string in ["native", "development"]) {
+        for (route: string in ["native", "current"]) {
             retry: = compile(route, file, "harbour-native.s");
             if retry.exit != 1 || retry.out != "" || fs::read_text("harbour-native.s", 131072) != native {
                 print(route);
@@ -172,7 +172,7 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
 }
 
 fn check_input(input: [u8], expected: string) -> bool {
-    for (tool: string in ["stage1", "development"]) {
+    for (tool: string in ["stage1", "current"]) {
         result: = test::run_input(tool, array_copy(["--check"]), input);
         if result.exit != 0 || result.err != "" || result.out != expected {
             print("unexpected --check result");
@@ -623,7 +623,7 @@ fn main() -> void {
     if !check("colon", "mut x = 2;", "", "expected-colon byte=6") { return; }
     if !check("forward", "x: = y;y: = 2;", "", "unknown-binding byte=5") { return; }
     if !check("keyword", "if: = 5;", "", "expected-operand byte=2") { return; }
-    for (tool: string in ["stage1", "development"]) {
+    for (tool: string in ["stage1", "current"]) {
         missing: = test::run(tool, array_repeat::<string>("", 0));
         bad: = test::run(tool, array_copy(["host"]));
         if missing.exit != 0 || missing.err != "" || missing.out != "ribune-v1 error expected-target\n" { return; }
