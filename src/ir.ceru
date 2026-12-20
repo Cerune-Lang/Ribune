@@ -7,7 +7,7 @@ pub enum Label { Head, Step, Leave, Otherwise, Short }
 pub enum Test { Always, Zero, Nonzero }
 pub enum Relation { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual }
 
-pub enum Arithmetic { Add, Subtract, Multiply, Divide }
+pub enum Arithmetic { Add, Subtract, Multiply, Divide, Remainder }
 
 pub enum Action {
     Load { input: Operand },
@@ -24,6 +24,7 @@ pub enum Action {
     ByteAt { slot: i64 },
     RepeatBytes { slot: i64 },
     CopyBytes { live: i64 },
+    RangeBytes { slot: i64 },
     IndexBytes { slot: i64, read: bool },
     WriteByte { slot: i64, index: i64 },
     ToByte { arithmetic: bool },
@@ -40,25 +41,29 @@ pub enum Action {
 // in that suffix is needed when this instruction begins.
 pub type Instruction { action: Action, start: i64, end: i64, clear_from: i64 }
 
-// Only user functions add edges to the call graph. Emit just the allocation
-// routines used by the program, including top-level expressions.
-pub type Effect { callee: i64, strings: bool, arrays: bool }
+// The expression checker and the emitter both use this classification.
+pub type Effect { callee: i64, strings: bool, arrays: bool, arithmetic: bool }
 
 pub fn effect(action: Action) -> Effect {
+    mut target: = -1;
+    mut strings: = false;
+    mut arrays: = false;
+    mut arithmetic: = false;
     match action {
         Action::Load { input: _ } => {},
-        Action::Calculate { operator: _, input: _ } => {},
+        Action::Calculate { operator: _, input: _ } => { arithmetic = true; },
         Action::Store { slot: _ } => {},
-        Action::Call { id: id, first: _, count: _ } => { return Effect { callee: id, strings: false, arrays: false }; },
+        Action::Call { id: id, first: _, count: _ } => { target = id; },
         Action::Return { first: _ } => {},
         Action::Compare { relation: _, input: _ } => {},
         Action::Jump { test: _, label: _, site: _ } => {},
         Action::Mark { label: _, site: _ } => {},
         Action::Text { quote: _ } => {},
         Action::ByteLen {} => {},
-        Action::Concat { slot: _ } => { return Effect { callee: -1, strings: true, arrays: false }; },
-        Action::RepeatBytes { slot: _ } => { return Effect { callee: -1, strings: false, arrays: true }; },
-        Action::CopyBytes { live: _ } => { return Effect { callee: -1, strings: false, arrays: true }; },
+        Action::Concat { slot: _ } => { strings = true; },
+        Action::RepeatBytes { slot: _ } => { arrays = true; },
+        Action::CopyBytes { live: _ } => { arrays = true; },
+        Action::RangeBytes { slot: _ } => { arrays = true; },
         Action::IndexBytes { slot: _, read: _ } => {},
         Action::WriteByte { slot: _, index: _ } => {},
         Action::ByteAt { slot: _ } => {},
@@ -70,7 +75,7 @@ pub fn effect(action: Action) -> Effect {
         Action::PrintBool {} => {},
         Action::Print {} => {},
     }
-    return Effect { callee: -1, strings: false, arrays: false };
+    return Effect { callee: target, strings: strings, arrays: arrays, arithmetic: arithmetic };
 }
 
 pub fn callee(action: Action) -> i64 {

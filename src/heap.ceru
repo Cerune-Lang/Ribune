@@ -64,11 +64,12 @@ fn joiner() -> string {
 }
 
 // rb_repeat takes a seed in r10 and a length in rax. rb_copy takes the
-// existing length address in rax. The source owner in r8 survives collection.
+// existing length address in rax. rb_range takes the length in rax and
+// the first byte at 8(r10). Only r8 points to the owner during collection.
 fn arrays() -> string {
     mut code: = ".p2align 3\n.Lempty_bytes:\n  .quad 0\nrb_copy:\n  movq %rax, %r10\n  movq (%rax), %rax\n";
-    code = concat(code, "  jmp .Lbytes\nrb_repeat:\n  xorl %r8d, %r8d\n.Lbytes:\n  testq %rax, %rax\n  jne .Lnonempty\n");
-    code = concat(code, "  leaq .Lempty_bytes(%rip), %rax\n  xorl %edx, %edx\n  retq\n.Lnonempty:\n");
+    code = concat(code, "rb_range:\n  jmp .Lbytes\nrb_repeat:\n  xorl %r8d, %r8d\n.Lbytes:\n  testq %rax, %rax\n  jne .Lnonempty\n");
+    code = concat(code, "  leaq .Lempty_bytes(%rip), %rax\n  xorl %r8d, %r8d\n  xorl %edx, %edx\n  retq\n.Lnonempty:\n");
     code = concat(code, "  subq $72, %rsp\n  movq %r10, 32(%rsp)\n  movq %r8, 40(%rsp)\n");
     code = concat(code, "  movq %rax, %rdx\n  movl $1, %r9d\n  call rb_allocate\n  testl %edx, %edx\n  jne .Lbytes_done\n");
     code = concat(code, "  movq %rsi, 48(%rsp)\n  movq %rdi, 56(%rsp)\n  movq (%rax), %rcx\n  leaq 8(%rax), %rdi\n");

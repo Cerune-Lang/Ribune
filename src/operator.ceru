@@ -13,6 +13,7 @@ pub fn spelling(c: i64, next: i64) -> string {
     if c == 45 { return "-"; }
     if c == 42 { return "*"; }
     if c == 47 { return "/"; }
+    if c == 37 { return "%"; }
     return "";
 }
 

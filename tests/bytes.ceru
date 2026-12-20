@@ -89,7 +89,7 @@ fn load(input: ir::Operand, register: u8) -> isa::Instruction {
 
 // The two traps need distinct destinations. A divisor other than -1 skips the MIN check.
 fn division_end(borrow code: [u8], at: i64, overflow: i64, zero: i64, end: i64) -> i64 {
-    if end <= 0 || zero < end || zero == overflow { return -1; }
+    if end <= 0 || overflow < end || zero < end || zero == overflow { return -1; }
     test: = instruction(borrow code, at, isa::Instruction::Test64 { src: 10u8, dst: 10u8 });
     cmp: = after_jump(borrow code, test, isa::Condition::Equal {}, zero);
     // cmpq $-1, %r10
@@ -103,6 +103,26 @@ fn division_end(borrow code: [u8], at: i64, overflow: i64, zero: i64, end: i64) 
     if extend != end - 5 { return -1; }
     divide: = instruction(borrow code, extend, isa::Instruction::SignExtendRax {});
     return instruction(borrow code, divide, isa::Instruction::SignedDiv64 { divisor: 10u8 });
+}
+
+// The remainder has one failure path. For -1 the conditional jump skips
+// the hardware division and moves the already cleared rdx to rax.
+fn remainder_end(borrow code: [u8], at: i64, zero: i64, end: i64) -> i64 {
+    if zero < end || end > array_len(code) { return -1; }
+    test: = instruction(borrow code, at, isa::Instruction::Test64 { src: 10u8, dst: 10u8 });
+    clear: = after_jump(borrow code, test, isa::Condition::Equal {}, zero);
+    // xorl %edx, %edx and cmpq $-1, %r10
+    if clear < 0 || clear + 6 > end || code[clear] != 49 || code[clear + 1] != 210 ||
+        code[clear + 2] != 73 || code[clear + 3] != 131 || code[clear + 4] != 250 || code[clear + 5] != 255 {
+        return -1;
+    }
+    extend: = after_jump(borrow code, clear + 6, isa::Condition::Equal {}, end - 3);
+    divide: = instruction(borrow code, extend, isa::Instruction::SignExtendRax {});
+    move: = instruction(borrow code, divide, isa::Instruction::SignedDiv64 { divisor: 10u8 });
+    if move < 0 || move + 3 != end || code[move] != 72 || code[move + 1] != 137 || code[move + 2] != 208 {
+        return -1;
+    }
+    return end;
 }
 
 fn arithmetic_end(borrow code: [u8], at: i64, operator: ir::Arithmetic, input: ir::Operand,
@@ -120,8 +140,12 @@ fn arithmetic_end(borrow code: [u8], at: i64, operator: ir::Arithmetic, input: i
             jump = instruction(borrow code, pos, isa::Instruction::SignedMul64 { src: 10u8, dst: 0u8 });
         },
         ir::Arithmetic::Divide {} => { return division_end(borrow code, pos, overflow, zero, end); },
+        ir::Arithmetic::Remainder {} => {
+            if overflow != 0 { return -1; }
+            return remainder_end(borrow code, pos, zero, end);
+        },
     }
-    if zero != 0 { return -1; }
+    if zero != 0 || overflow < end { return -1; }
     return after_jump(borrow code, jump, isa::Condition::Overflow {}, overflow);
 }
 
@@ -209,6 +233,7 @@ fn operation_end(op: ir::Instruction, borrow code: [u8], at: i64, target: i64, f
         ir::Action::ByteLen {} => { return -1; },
         ir::Action::RepeatBytes { slot: _ } => { return -1; },
         ir::Action::CopyBytes { live: _ } => { return -1; },
+        ir::Action::RangeBytes { slot: _ } => { return -1; },
         ir::Action::IndexBytes { slot: _, read: _ } => { return -1; },
         ir::Action::WriteByte { slot: _, index: _ } => { return -1; },
         ir::Action::Concat { slot: _ } => { return -1; },
@@ -408,7 +433,7 @@ fn verify_arithmetic() -> bool {
         end: = offset(borrow data, row + ROW);
         overflow: = offset(borrow data, row + 4);
         zero: = offset(borrow data, row + 8);
-        if start < previous_end || start >= end || end > table || overflow < end ||
+        if start < previous_end || start >= end || end > table ||
             arithmetic_end(borrow data[0..table], start, operator, input, overflow, zero, end) != end {
             print([ops[i].start, ops[i].end, start, end, overflow, zero]);
             return false;
@@ -429,6 +454,7 @@ fn verify_arithmetic() -> bool {
             ir::Arithmetic::Subtract {} => { symbol = "-"; },
             ir::Arithmetic::Multiply {} => { symbol = "*"; },
             ir::Arithmetic::Divide {} => { symbol = "/"; },
+            ir::Arithmetic::Remainder {} => { symbol = "%"; },
         }
         sequence = concat(sequence, symbol);
         report = concat(report, concat(symbol, " "));
@@ -438,8 +464,8 @@ fn verify_arithmetic() -> bool {
         report = concat(report, concat(x64::decimal(zero), "\n"));
         previous_end = end;
     }
-    // 1+2*3, 255-n, n/2, 1+2*n in evaluation order.
-    if sequence != "*+-/*+" { return false; }
+    // 1+2*3, 255-n, n/2, n%10, 1+2*n in evaluation order.
+    if sequence != "*+-/%*+" { return false; }
     fs::write_new("arithmetic-ok.txt", concat(report, concat("mutations ", concat(x64::decimal(changed), "\n"))), 1024);
     return true;
 }

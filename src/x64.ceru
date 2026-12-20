@@ -16,27 +16,9 @@ pub fn decimal(n: i64) -> string {
 // Only decimal bytes reach the directive, even for quotes, NUL and newlines.
 // The final LF is for print and is outside the recorded byte count.
 fn text_data(value: string, label: string) -> string {
-    mut bytes: = array_repeat::<u8>(0u8, 4 * byte_len(value) + 2);
-    mut used: = 0;
-    for (mut i: = 0; i < byte_len(value); i = i + 1) {
-        n: = i64(value[i]);
-        if n >= 100 {
-            bytes[used] = u8(48 + n / 100);
-            used = used + 1;
-        }
-        if n >= 10 {
-            bytes[used] = u8(48 + n / 10 % 10);
-            used = used + 1;
-        }
-        bytes[used] = u8(48 + n % 10);
-        bytes[used + 1] = 44u8;
-        used = used + 2;
-    }
-    bytes[used] = 49u8;
-    bytes[used + 1] = 48u8;
     head: = concat("  .p2align 3\n.Ltext", concat(label, ":\n  .quad "));
     size: = concat(decimal(byte_len(value)), "\n  .byte ");
-    data: = str::from_utf8(array_copy_range(bytes, 0, used + 2));
+    data: = str::from_utf8(width::directive_bytes(value));
     return concat(head, concat(size, concat(data, "\n")));
 }
 
@@ -79,9 +61,15 @@ fn calculate(input: ir::Operand, op: string, label: string) -> string {
 }
 
 // Check both idiv traps before the processor can raise an exception.
-fn divide(input: ir::Operand, label: string) -> string {
+fn divide(input: ir::Operand, label: string, remainder: bool) -> string {
     mut text: = load(input, "%r10");
     text = concat(text, concat("  testq %r10, %r10\n  je .Lzero", label));
+    if remainder {
+        // MIN % -1 is zero. Skip idiv for every divisor of -1.
+        text = concat(text, concat("\n  xorl %edx, %edx\n  cmpq $-1, %r10\n  je .Lrem", label));
+        text = concat(text, concat("\n  cqto\n  idivq %r10\n.Lrem", label));
+        return concat(text, ":\n  movq %rdx, %rax\n");
+    }
     text = concat(text, concat("\n  cmpq $-1, %r10\n  jne .Ldivide", label));
     text = concat(text, "\n  movabsq $-9223372036854775808, %r11\n  cmpq %r11, %rax\n");
     text = concat(text, concat("  je .Loverflow", label));
@@ -169,11 +157,13 @@ fn save_owner(slot: i64) -> string {
     return concat("  movq %r8, ", concat(decimal(8 * slot), "(%rbx)\n"));
 }
 
-fn requirements(body: p::Body, previous: ir::Effect) -> ir::Effect {
+type Allocations { strings: bool, arrays: bool }
+
+fn requirements(body: p::Body, previous: Allocations) -> Allocations {
     mut needs: = previous;
     for (op: ir::Instruction in borrow body.code) {
         effect: = ir::effect(op.action);
-        needs = ir::Effect { callee: -1, strings: needs.strings || effect.strings,
+        needs = Allocations { strings: needs.strings || effect.strings,
             arrays: needs.arrays || effect.arrays };
         if needs.strings && needs.arrays { break; }
     }
@@ -250,13 +240,20 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
                     ir::Arithmetic::Add {} => { text = concat(text, calculate(input, "addq", label)); },
                     ir::Arithmetic::Subtract {} => { text = concat(text, calculate(input, "subq", label)); },
                     ir::Arithmetic::Multiply {} => { text = concat(text, calculate(input, "imulq", label)); },
+                    ir::Arithmetic::Remainder {} => {
+                        text = concat(text, divide(input, label, true));
+                        errors = concat(errors, failure(concat("zero", label), bytes, "remainder-by-zero", fail));
+                        overflow = "";
+                    },
                     ir::Arithmetic::Divide {} => {
-                        text = concat(text, divide(input, label));
+                        text = concat(text, divide(input, label, false));
                         errors = concat(errors, failure(concat("zero", label), bytes, "division-by-zero", fail));
                         overflow = "division-overflow";
                     },
                 }
-                errors = concat(errors, failure(concat("overflow", label), bytes, overflow, fail));
+                if overflow != "" {
+                    errors = concat(errors, failure(concat("overflow", label), bytes, overflow, fail));
+                }
             },
             ir::Action::Call { id: target, first: first, count: argc } => {
                 if argc > 4 || headers[target].result >= 0 {
@@ -326,6 +323,19 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
             },
             ir::Action::CopyBytes { live: live } => {
                 text = concat(text, allocation("copy", live, label));
+                errors = concat(errors, allocation_errors(label, bytes, fail));
+            },
+            ir::Action::RangeBytes { slot: slot } => {
+                // Unsigned comparisons enforce 0 <= start <= end <= length.
+                // Keep the allocation owner even when the copy begins inside it.
+                text = concat(text, load(ir::Operand::Local { slot: slot }, "%r10"));
+                text = concat(text, load(ir::Operand::Local { slot: slot + 1 }, "%rdx"));
+                text = concat(text, concat("  cmpq %rdx, %rax\n  jb .Lrange", label));
+                text = concat(text, concat("\n  cmpq (%r10), %rax\n  ja .Lrange", label));
+                text = concat(text, "\n  subq %rdx, %rax\n  addq %rdx, %r10\n");
+                text = concat(text, copy_owner(slot));
+                text = concat(text, allocation("range", slot, label));
+                errors = concat(errors, failure(concat("range", label), bytes, "array-range-out-of-bounds", fail));
                 errors = concat(errors, allocation_errors(label, bytes, fail));
             },
             ir::Action::IndexBytes { slot: slot, read: read } => {
@@ -438,7 +448,7 @@ pub fn emit(program: p::Program, windows: bool) -> string {
         text = concat(text, concat(" source=", concat(program.files[link.target], "\n")));
     }
     text = concat(text, type_map(borrow program.types));
-    mut needs: = requirements(program.entry, ir::Effect { callee: -1, strings: false, arrays: false });
+    mut needs: = requirements(program.entry, Allocations { strings: false, arrays: false });
     // The parser rejects recursion, so a call path visits each body at most once.
     mut roots: = program.entry.slots;
     for (body: p::Body in borrow program.functions) {

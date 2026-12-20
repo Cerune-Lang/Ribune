@@ -75,7 +75,7 @@ fn main() -> void {
     summary: = fs::read_text("compiled.txt", 128);
     if summary != test::summary() { return; }
     examples: = cases::programs();
-    if array_len(examples) != 72 { print("incomplete suite"); return; }
+    if array_len(examples) != 81 { print("incomplete suite"); return; }
     phase: = test::arg(1);
     if phase != "completed" && phase != "stopped" { print("expected completed or stopped"); return; }
     mut report: = summary;

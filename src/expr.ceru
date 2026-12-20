@@ -61,52 +61,35 @@ pub fn resolve(value: Expr, expected: i64) -> Expr {
     mut code: = m::no_code();
     array_reserve(code, 256);
     for (inst: ir::Instruction in borrow value.code) {
-        mut check: = false;
-        match inst.action {
-            ir::Action::Load { input: _ } => {},
-            ir::Action::Store { slot: _ } => {},
-            ir::Action::Calculate { operator: _, input: _ } => { check = true; },
-            ir::Action::Call { id: _, first: _, count: _ } => {},
-            ir::Action::Compare { relation: _, input: _ } => {},
-            ir::Action::Jump { test: _, label: _, site: _ } => {},
-            ir::Action::Mark { label: _, site: _ } => {},
-            ir::Action::Text { quote: _ } => {},
-            ir::Action::ByteLen {} => {},
-            ir::Action::RepeatBytes { slot: _ } => {},
-            ir::Action::CopyBytes { live: _ } => {},
-            ir::Action::IndexBytes { slot: _, read: _ } => {},
-            ir::Action::WriteByte { slot: _, index: _ } => {},
-            ir::Action::Concat { slot: _ } => {},
-            ir::Action::ByteAt { slot: _ } => {},
-            ir::Action::ToByte { arithmetic: _ } => {},
-            ir::Action::Widen {} => {},
-            ir::Action::Negate {} => {},
-            ir::Action::TextEqual { input: _, invert: _ } => {},
-            ir::Action::PrintText {} => {},
-            ir::Action::PrintBool {} => {},
-            ir::Action::Return { first: _ } => {},
-            ir::Action::Print {} => {},
-        }
         if !array_try_push(code, inst) { return fail("instruction-limit", inst.start); }
-        if check {
-            guard: = op(ir::Action::ToByte { arithmetic: true }, inst.start, inst.end);
-            if !array_try_push(code, guard) { return fail("instruction-limit", inst.start); }
-        }
+        if !ir::effect(inst.action).arithmetic { continue; }
+        guard: = op(ir::Action::ToByte { arithmetic: true }, inst.start, inst.end);
+        if !array_try_push(code, guard) { return fail("instruction-limit", inst.start); }
     }
     return Expr { ..value, kind: m::BYTE, code: code };
 }
 
-fn binary(operator: string, input: ir::Operand) -> ir::Action {
-    if operator == "+" { return ir::Action::Calculate { operator: ir::Arithmetic::Add {}, input: input }; }
-    if operator == "-" { return ir::Action::Calculate { operator: ir::Arithmetic::Subtract {}, input: input }; }
-    if operator == "*" { return ir::Action::Calculate { operator: ir::Arithmetic::Multiply {}, input: input }; }
-    if operator == "/" { return ir::Action::Calculate { operator: ir::Arithmetic::Divide {}, input: input }; }
-    if operator == "==" { return ir::Action::Compare { relation: ir::Relation::Equal {}, input: input }; }
-    if operator == "!=" { return ir::Action::Compare { relation: ir::Relation::NotEqual {}, input: input }; }
-    if operator == "<" { return ir::Action::Compare { relation: ir::Relation::Less {}, input: input }; }
-    if operator == "<=" { return ir::Action::Compare { relation: ir::Relation::LessEqual {}, input: input }; }
-    if operator == ">" { return ir::Action::Compare { relation: ir::Relation::Greater {}, input: input }; }
-    return ir::Action::Compare { relation: ir::Relation::GreaterEqual {}, input: input };
+fn arithmetic(operator: string) -> ir::Arithmetic {
+    if operator == "+" { return ir::Arithmetic::Add {}; }
+    if operator == "-" { return ir::Arithmetic::Subtract {}; }
+    if operator == "*" { return ir::Arithmetic::Multiply {}; }
+    if operator == "/" { return ir::Arithmetic::Divide {}; }
+    return ir::Arithmetic::Remainder {};
+}
+
+fn relation(operator: string) -> ir::Relation {
+    if operator == "==" { return ir::Relation::Equal {}; }
+    if operator == "!=" { return ir::Relation::NotEqual {}; }
+    if operator == "<" { return ir::Relation::Less {}; }
+    if operator == "<=" { return ir::Relation::LessEqual {}; }
+    if operator == ">" { return ir::Relation::Greater {}; }
+    return ir::Relation::GreaterEqual {};
+}
+
+fn binary(operator: string, rank: i64, kind: i64, input: ir::Operand) -> ir::Action {
+    if kind == m::TEXT { return ir::Action::TextEqual { input: input, invert: operator == "!=" }; }
+    if rank <= 4 { return ir::Action::Compare { relation: relation(operator), input: input }; }
+    return ir::Action::Calculate { operator: arithmetic(operator), input: input };
 }
 
 fn op(action: ir::Action, start: i64, end: i64) -> ir::Instruction {
@@ -263,9 +246,48 @@ fn builtin(name: string, start: i64, from: i64, end: i64, arg: Expr) -> Expr {
         kind: kind, at: end, plain: false };
 }
 
+// Keep the source and lower bound live while evaluating the upper bound.
+// A named source can be read in place. Only the selected bytes need a copy.
+fn copy_range(text: string, start: i64, open: i64, borrow bindings: [m::Binding],
+        borrow headers: [m::Header], source: i64, borrow imports: [m::Import],
+        borrow types: [m::Definition], scratch: i64, depth: i64) -> Expr {
+    if scratch > 254 { return fail("frame-limit", start); }
+    mut pos: = open;
+    mut slots: = scratch + 2;
+    mut code: = m::no_code();
+    array_reserve(code, 256);
+    for (mut i: = 0; i < 3; i = i + 1) {
+        if i > 0 && lex::peek(text, pos) != 44 { return fail("argument-count", pos); }
+        from: = lex::skip(text, pos + 1);
+        if lex::peek(text, from) == 41 { return fail("argument-count", from); }
+        arg: = parse(text, from, borrow bindings, borrow headers, source, borrow imports,
+            borrow types, 1, scratch + i, depth + 1, true);
+        if arg.error != "" { return arg; }
+        if i == 0 {
+            if arg.kind != m::BYTES { return fail("expected-byte-array", from); }
+        } else if arg.kind != m::NUMBER && arg.kind != m::INT { return fail("expected-i64", from); }
+        for (inst: ir::Instruction in borrow arg.code) {
+            if !array_try_push(code, inst) { return fail("instruction-limit", from); }
+        }
+        if i < 2 && !array_try_push(code, save(scratch + i, from, arg.at)) { return fail("instruction-limit", from); }
+        if slots < arg.slots { slots = arg.slots; }
+        pos = lex::skip(text, arg.at);
+    }
+    if lex::peek(text, pos) == 44 { pos = lex::skip(text, pos + 1); }
+    if lex::peek(text, pos) != 41 { return fail("argument-count", pos); }
+    copy: = op(ir::Action::RangeBytes { slot: scratch }, start, pos + 1);
+    if !array_try_push(code, copy) { return fail("instruction-limit", start); }
+    return Expr { wide_at: -1, code: code, at: pos + 1, slots: slots, plain: false, kind: m::BYTES,
+        first: scratch, input: ir::Operand::Literal { value: 0 }, error: "" };
+}
+
 fn call(text: string, start: i64, open: i64, path: modules::Name, borrow bindings: [m::Binding],
         borrow headers: [m::Header], source: i64, borrow imports: [m::Import],
         borrow types: [m::Definition], scratch: i64, depth: i64) -> Expr {
+    if path.source == source && path.name == "array_copy_range" {
+        return copy_range(text, start, open, borrow bindings, borrow headers, source, borrow imports,
+            borrow types, scratch, depth);
+    }
     repeat: = path.name == "array_repeat";
     pair: = path.name == "concat" || repeat;
     if path.source == source && (pair || path.name == "byte_len" || path.name == "array_len" ||
@@ -605,8 +627,7 @@ fn chain(text: string, start: i64, first: Expr, first_at: i64, first_op: string,
                 if slots < scratch + 2 { slots = scratch + 2; }
                 if slots < right.slots { slots = right.slots; }
             }
-            mut action: = binary(operator, rhs);
-            if kind == m::TEXT { action = ir::Action::TextEqual { input: rhs, invert: operator == "!=" }; }
+            action: = binary(operator, rank, kind, rhs);
             if !array_try_push(code, op(action, start, right.at)) { return fail("instruction-limit", from); }
             if rank <= 4 { kind = m::BOOL; }
             if kind == m::BYTE {
