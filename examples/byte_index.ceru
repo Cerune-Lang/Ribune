@@ -1,0 +1,10 @@
+// Read the original UTF-8 bytes, including the embedded NUL.
+fn pick(text: string, at: i64) -> u8 {
+    return text[at];
+}
+
+text: = "港\0A";
+for (mut i: = 0; i < byte_len(text); i = i + 1) {
+    print(i64(pick(text, i)));
+}
+print(pick(text, 3) == 0);

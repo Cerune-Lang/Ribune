@@ -55,8 +55,12 @@ fn probe(file: string, source: string, native: string) -> void {
             ir::Action::Jump { test: branch, label: role, site: site } => { target = x64::destination(role, site); },
             ir::Action::Mark { label: role, site: site } => { target = x64::destination(role, site); },
             ir::Action::Compare { relation: relation, input: input } => {},
-            ir::Action::Text { value: _ } => { return; },
+            ir::Action::Text { value: _ } => {},
             ir::Action::ByteLen {} => { return; },
+            ir::Action::ByteAt { slot: _ } => {},
+            ir::Action::ToByte { arithmetic: _ } => { target = concat(".Lbyte", label); },
+            ir::Action::Widen {} => {},
+            ir::Action::Negate {} => { target = concat(".Loverflow", label); },
             ir::Action::TextEqual { input: _, invert: _ } => { return; },
             ir::Action::PrintText {} => { return; },
             ir::Action::PrintBool {} => { target = "rb_print_bool"; },
@@ -98,6 +102,7 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
             return false;
         }
     }
+    if name == "byteat" { probe("index-probe.s", source, native); }
     if name == "signals" {
         if !contains(native, "# rb variant=Dark byte=") || !contains(native, "# rb variant=Light byte=")
             || !contains(native, " tag=1\n") || !contains(native, " offset=8 type=i64\n") { return false; }
@@ -331,7 +336,7 @@ fn enum_cases() -> bool {
     if library == "" { return false; }
     fs::write_new("ir.ceru", library, 4095);
     if !check("signals", source("examples", "signals.ceru"), "72", "") { return false; }
-    if !check("classifier", "import \"ir.ceru\" as ir;\nprint(ir::callee(ir::Action::Call { id: 7, first: 1, count: 0 }));\nprint(ir::callee(ir::Action::Load { input: ir::Operand::Local { slot: 2 } }));\nprint(ir::callee(ir::Action::Print {}));\n", "131", "") { return false; }
+    if !check("classifier", "import \"ir.ceru\" as ir;\nprint(ir::callee(ir::Action::Call { id: 7, first: 1, count: 0 }));\nprint(ir::callee(ir::Action::Load { input: ir::Operand::Local { slot: 2 } }));\nprint(ir::callee(ir::Action::Print {}));\n", "151", "") { return false; }
     if !check("guardorder", "enum E{A,B{n:i64}} fn read()->E{print(1);return E::B{n:3};}fn log(n:i64)->bool{print(n);return false;}fn level(e:E)->i64{match e{E::A{}=>{return 0;},E::B{n:v}=>{return v;}}}type P{x:i64,y:i64} p:=match read(){E::A{} if log(2)=>P{x:0,y:0},E::B{n:v} if log(v)=>P{x:1,y:0},E::A{}=>P{x:0,y:1},E::B{n:v}=>P{x:v+1,y:v}};print(p.x);print(level(E::B{n:p.y}));", "101", "") { return false; }
     if !check("stopmatch", "enum E{A,B{n:i64}} x:=E::B{n:0};print(9);match x{E::A{}=>{print(8);},E::B{n:v} if 1/v==0=>{print(7);},E::B{n:_}=>{print(6);}}print(5);", "38", "") { return false; }
     if !check("loopmatch", "enum E{A,B{n:i64}} mut x:=E::A{};for(mut i:=0;i<3;i=i+1){match x{E::A{}=>{x=E::B{n:i+2};continue;},E::B{n:v}=>{match x{E::A{}=>{},E::B{n:w}=>{print(v+w);}}break;}}print(9);}print(5);", "64", "") { return false; }
@@ -356,6 +361,47 @@ fn enum_cases() -> bool {
     if !check("missingarrow", "enum E{A,B{n:i64}} x:=E::B{n:0};match x{E::A{} {}}", "", "expected-arrow byte=47") { return false; }
     if !check("enumfield", "enum E{A,B{n:i64}} x:=E::B{n:0};print(x.n);", "", "expected-product byte=40") { return false; }
     if !check("badinit", "enum E{A,B{n:i64}} x:=E::B{n:0};y:=E::B{n:false};", "", "field-type byte=42") { return false; }
+    return true;
+}
+
+fn byte_cases() -> bool {
+    library: = source("src", "lex.ceru");
+    if library == "" { return false; }
+    fs::write_new("lex.ceru", library, 4095);
+    if !check("bytesample", source("examples", "byte_index.ceru"), "39", "") { return false; }
+    if !check("bytetrivia", "import \"lex.ceru\" as lex;print(lex::peek(\"港\",0));print(lex::peek(\"港\",1));print(lex::peek(\"港\",2));print(lex::peek(\"港\",3));print(lex::skip(\" /*a/*b*/c*/ //a\\n /\",0));print(lex::comment_end(\"/*\",0));", "237", "") { return false; }
+    if !check("byteat", "print(\"港\"[0]);print(i64(\"港\"[1]));print(\"港\"[2]);print(\"a\\0b\"[1]);print(u8(255));print(-1);", "30", "") { return false; }
+    if !check("bytefield", "type Frame{b:u8,s:string}fn field(x:Frame)->u8{return x.s[i64(x.b)];}x:=Frame{b:1,s:\"港\"};print(field(x));print(x.s[0]);print(x.s[2]);print(175==x.s[2]);print(true || x.s[3]==0);print(false && x.s[-1]==0);", "60", "") { return false; }
+    if !check("bytehint", "print(\"港\"[0]==230);print(i64(255u8)+1);print(1+2u8);print(u8(42)==42);print(-9223372036854775808);print(-(-1));", "24", "") { return false; }
+    if !check("bytecontext", "fn f(x:u8)->u8{return x;}print(f(200));", "6", "") { return false; }
+    if !check("byteorder", "fn text()->string{print(1);return \"港\";}fn index()->i64{print(2);return 3;}print(text()[index()]);print(99);", "16", "") { return false; }
+    if !check("byteempty", "print(7);print(\"\"[0]);print(9);", "10", "") { return false; }
+    if !check("bytelexneg", "import \"lex.ceru\" as lex;print(7);print(lex::peek(\"a\",-1));", "209", "") { return false; }
+    if !check("bytehigh", "print(7);print(\"a\"[9223372036854775807]);", "8", "") { return false; }
+    if !check("byteconvert", "print(2);print(u8(256));", "5", "") { return false; }
+    if !check("bytesmall", "print(3);print(u8(-1));", "5", "") { return false; }
+    if !check("bytenested", "print(1);x:u8 = (255 + 1) - 1;print(x);", "10", "") { return false; }
+    if !check("bytechain", "print(10);print(255+1-1u8);", "8", "") { return false; }
+    if !check("bytesub", "print(5);print(0u8-1u8);", "6", "") { return false; }
+    if !check("byteops", "mut n:u8=1+2*3;print(n);n=255-n;print(n);print(n/2);print(i64(1+2*n));print(n>200);print(n==u8(248));", "44", "") { return false; }
+    if !check("bytediv", "print(7);print(10u8/0u8);", "6", "") { return false; }
+    if !check("bytenegof", "n: = 0 - 9223372036854775807 - 1;print(3);print(-n);", "9", "") { return false; }
+    if !check("byteindex", "print(\"abc\"[1u8]);", "", "expected-i64 byte=12") { return false; }
+    if !check("bytebool", "print(i64(true));", "", "expected-integer byte=10") { return false; }
+    if !check("byteneg", "print(-1u8);", "", "expected-i64 byte=6") { return false; }
+    if !check("bytemixed", "print(1i64+1u8);", "", "operand-type byte=10") { return false; }
+    if !check("bytehuge", "print(256u8);", "", "literal-out-of-range byte=6") { return false; }
+    if !check("byteidxbool", "print(\"xyz\"[false]);", "", "expected-i64 byte=12") { return false; }
+    if !check("bytemalformed", "print(\"abc\"[0);", "", "expected-close-bracket byte=13") { return false; }
+    if !check("bytenon", "print(1[0]);", "", "expected-string byte=7") { return false; }
+    if !check("bytedouble", "print(\"a\"[0][1]);", "", "expected-string byte=12") { return false; }
+    if !check("byteinside", "a:u8=256;", "", "literal-out-of-range byte=5") { return false; }
+    if !check("bytelate", "print(1+256+3u8);", "", "literal-out-of-range byte=8") { return false; }
+    if !check("byteassign", "n: = 255;b:u8 = n;", "", "binding-type byte=16") { return false; }
+    if !check("bytemax", "print(-9223372036854775809);", "", "literal-out-of-range byte=6") { return false; }
+    if !check("bytesuffix", "print(1u8foo);", "", "integer-suffix byte=7") { return false; }
+    if !check("byteextra", "print(i64(1,2));", "", "argument-count byte=12") { return false; }
+    if !check("bytename", "fn u8(a:i64)->i64{return a;}print(0);", "", "reserved-function byte=3") { return false; }
     return true;
 }
 
@@ -386,7 +432,7 @@ fn string_cases() -> bool {
 }
 
 fn main() -> void {
-    if !string_cases() { return; }
+    if !byte_cases() || !string_cases() { return; }
     if !enum_cases() { return; }
     if !check_limits() || !product_limits() || !module_cases() || !product_cases() { return; }
     if !check("harbour", "// 灯台から見える船の数\nprint(15 + 5 - 3);\nprint(9 - 12);\n", "7", "") { return; }

@@ -142,6 +142,10 @@ fn check(op: ir::Instruction, borrow code: [u8], at: i64, target: i64, windows: 
         ir::Action::Mark { label: label, site: site } => { return at == target; },
         ir::Action::Text { value: _ } => { return false; },
         ir::Action::ByteLen {} => { return false; },
+        ir::Action::ByteAt { slot: _ } => { return false; },
+        ir::Action::ToByte { arithmetic: _ } => { return false; },
+        ir::Action::Widen {} => { return false; },
+        ir::Action::Negate {} => { return false; },
         ir::Action::TextEqual { input: _, invert: _ } => { return false; },
         ir::Action::PrintText {} => { return false; },
         ir::Action::PrintBool {} => {
@@ -185,6 +189,10 @@ fn mutation(op: ir::Instruction, borrow code: [u8], at: i64, target: i64, window
         ir::Action::Mark { label: label, site: site } => { return -2; },
         ir::Action::Text { value: _ } => { return -1; },
         ir::Action::ByteLen {} => { return -1; },
+        ir::Action::ByteAt { slot: _ } => { return -1; },
+        ir::Action::ToByte { arithmetic: _ } => { return -1; },
+        ir::Action::Widen {} => { return -1; },
+        ir::Action::Negate {} => { return -1; },
         ir::Action::TextEqual { input: _, invert: _ } => { return -1; },
         ir::Action::PrintText {} => { return -1; },
         ir::Action::PrintBool {} => { return at + 1; },
@@ -267,6 +275,70 @@ fn matches_text(borrow data: [u8], pos: i64, value: string) -> bool {
     return data[pos + 8 + byte_len(value)] == 10u8;
 }
 
+// Validate the exact byte access in i64(text[index]). The two short local
+// jumps skip the payload read or the -1 sentinel. The final jump can be near.
+fn access(borrow code: [u8], start: i64, end: i64, error: i64) -> bool {
+    load: = isa::Instruction::Load64 { base: 4u8, displacement: 32, dst: 10u8 };
+    at: = instruction(borrow code, start, load);
+    if at < 0 || at + 28 > end { return false; }
+    // cmp rax,[r10] / jae missing / movzx rax,[r10+rax+8] / jmp read
+    // missing: mov rax,-1 / read: cmp rax,255
+    sequence: = [73u8,59u8,2u8,115u8,8u8,73u8,15u8,182u8,68u8,2u8,8u8,235u8,7u8,
+        72u8,199u8,192u8,255u8,255u8,255u8,255u8,72u8,61u8,255u8,0u8,0u8,0u8];
+    for (i: i64, byte: u8 in sequence) {
+        if code[at + i] != byte { return false; }
+    }
+    jump: = at + 26;
+    mut next: = jump + 2;
+    if code[jump] == 119 {
+        if !relative(borrow code, jump + 1, 1, error) { return false; }
+    } else {
+        if code[jump] != 15 || code[jump + 1] != 135 || !relative(borrow code, jump + 2, 4, error) {
+            return false;
+        }
+        next = jump + 6;
+    }
+    return instruction(borrow code, next, isa::Instruction::Movzx8To64 { src: 0u8, dst: 0u8 }) == end;
+}
+
+fn verify_access() -> i64 {
+    mut data: = binary::read_bytes("index-probe.bin", 16384);
+    // Select i64(text[index]) by its typed instructions in the offset table.
+    program: = frontend::parse(fs::read_text("byteat.ceru", 16384));
+    ops: = program.entry.code;
+    table: = array_len(data) - 8 * array_len(ops);
+    if table <= 0 { return 0; }
+    mut row: = -1;
+    for (mut i: = 0; i + 3 < array_len(ops); i = i + 1) {
+        let ir::Action::ByteAt { slot: slot } = ops[i].action else { continue; };
+        let ir::Action::ToByte { arithmetic: overflow } = ops[i + 1].action else { return 0; };
+        let ir::Action::Widen {} = ops[i + 2].action else { continue; };
+        if overflow || slot != 0 || ops[i].start != ops[i + 1].start || ops[i].end != ops[i + 1].end {
+            return 0;
+        }
+        row = table + 8 * i;
+        break;
+    }
+    if row < 0 { return 0; }
+    // First instruction, first instruction after widening, conversion failure.
+    mut offsets: = [0, 0, 0];
+    for (i: i64, field: i64 in [0, 24, 12]) {
+        opt::Option::<u64>::Some { value: n } = le::read_le(borrow data, row + field, 4) else { return 0; };
+        offsets[i] = i64(n);
+    }
+    start: = offsets[0];
+    end: = offsets[1];
+    error: = offsets[2];
+    if start >= end || end > table || error >= table ||
+        !access(borrow data[0..table], start, end, error) { return 0; }
+    for (mut i: = start; i < end; i = i + 1) {
+        data[i] = data[i] ^ 1;
+        if access(borrow data[0..table], start, end, error) { return 0; }
+        data[i] = data[i] ^ 1;
+    }
+    return end - start;
+}
+
 // Read the actual section, independently of the parser that produced it.
 // Check each length byte, each UTF-8 byte and the extra LF. Skip alignment.
 fn verify_letters() -> bool {
@@ -289,7 +361,10 @@ fn verify_letters() -> bool {
         pos = end;
     }
     if pos != array_len(data) || changes != 92 { return false; }
-    fs::write_new("text-ok.txt", concat(report, concat("mutations ", concat(x64::decimal(changes), "\n"))), 512);
+    access_changes: = verify_access();
+    if access_changes == 0 { return false; }
+    report = concat(report, concat("mutations ", concat(x64::decimal(changes), "\n")));
+    fs::write_new("text-ok.txt", concat(report, concat("access ", concat(x64::decimal(access_changes), "\n"))), 512);
     return true;
 }
 

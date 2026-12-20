@@ -1,0 +1,88 @@
+// The process allowlist and the result checks use these same program names.
+pub type Example {
+    name: string, output: string, reason: string, node: string, span: string,
+    file: string, origin: string
+}
+
+fn from_module(name: string, output: string, reason: string, node: string, span: string,
+        file: string, origin: string) -> Example {
+    return Example { name: name, output: output, reason: reason, node: node, span: span,
+        file: file, origin: origin };
+}
+
+fn stopped(name: string, output: string, reason: string, node: string, span: string) -> Example {
+    return from_module(name, output, reason, node, span, "", "");
+}
+
+fn completed(name: string, output: string) -> Example {
+    return stopped(name, output, "", "", "");
+}
+
+pub fn programs() -> [Example] {
+    mut classes: = "";
+    for (mut c: = 0; c < 256; c = c + 1) {
+        if c >= 48 && c < 58 { classes = concat(classes, "true\n"); }
+        else { classes = concat(classes, "false\n"); }
+        if (c >= 65 && c < 91) || c == 95 || (c >= 97 && c < 123) { classes = concat(classes, "true\n"); }
+        else { classes = concat(classes, "false\n"); }
+    }
+    mut lines: = "";
+    for (mut i: = 0; i < 128; i = i + 1) { lines = concat(lines, "1\n"); }
+    return array_copy([
+        completed("bytesample", "230\n184\n175\n0\n65\ntrue\n"),
+        completed("bytetrivia", "230\n184\n175\n-1\n18\n-1\n"),
+        completed("byteat", "230\n184\n175\n0\n255\n-1\n"),
+        completed("bytefield", "184\n230\n175\ntrue\ntrue\nfalse\n"),
+        completed("bytehint", "true\n256\n3\ntrue\n-9223372036854775808\n1\n"),
+        completed("bytecontext", "200\n"),
+        stopped("byteorder", "1\n2\n", "integer-conversion-out-of-range", "9", "82..97"),
+        stopped("byteempty", "7\n", "integer-conversion-out-of-range", "3", "15..20"),
+        from_module("bytelexneg", "7\n", "integer-conversion-out-of-range", "10", "159..167", " file=2", " file=2 source=lex.ceru"),
+        stopped("bytehigh", "7\n", "integer-conversion-out-of-range", "3", "15..39"),
+        stopped("byteconvert", "2\n", "integer-conversion-out-of-range", "3", "15..22"),
+        stopped("bytesmall", "3\n", "integer-conversion-out-of-range", "3", "15..21"),
+        stopped("bytenested", "1\n", "integer-overflow", "4", "16..25"),
+        stopped("bytechain", "10\n", "integer-overflow", "4", "16..21"),
+        stopped("bytesub", "5\n", "integer-overflow", "3", "15..22"),
+        stopped("byteops", "7\n248\n124\n", "integer-overflow", "22", "64..67"),
+        stopped("bytediv", "7\n", "division-by-zero", "3", "15..23"),
+        stopped("bytenegof", "3\n", "integer-overflow", "9", "48..50"),
+        completed("letters", "朝\n港\0A\r\n\n7\ntrue\ntrue\n\nfalse\n"),
+        completed("operators", "<=\n4\n5\n2\n0\n"),
+        completed("quotes", "1\n2\ntrue\nfalse\n4\ntrue\n5\n20\n\n.globl injected_label\ninjected_label:\t#\n"),
+        stopped("strstop", "港\n", "division-by-zero", "3", "47..50"),
+        completed("signals", "7\nfalse\n"),
+        completed("classifier", "7\n-1\n-1\n"),
+        completed("guardorder", "1\n3\n4\n3\n"),
+        stopped("stopmatch", "9\n", "division-by-zero", "25", "82..85"),
+        completed("loopmatch", "4\n5\n"),
+        completed("gates", "2\ntrue\n5\nfalse\n8\n"),
+        completed("locks", "7\n2\n9\n3\n2\n5\n12\n7\n15\n"),
+        completed("across", "7\ntrue\n"),
+        completed("priority", "3\n3\n"),
+        stopped("stopfield", "7\n3\n", "division-by-zero", "14", "110..117"),
+        completed("swap", "2\n1\n9\n"),
+        completed("falsebranch", "true\nfalse\n"),
+        completed("station", "8\n11\n4\n4\n"),
+        completed("mirror", "6\n9\n"),
+        from_module("coast", "3\n5\n", "division-by-zero", "3", "51..54", " file=2", " file=2 source=hazard.ceru"),
+        completed("harbour", "17\n-3\n"),
+        completed("limits", "0\n9223372036854775807\n-9223372036854775808\n"),
+        stopped("overflow", "7\n", "integer-overflow", "3", "16..39"),
+        stopped("underflow", "12\n", "integer-overflow", "3", "26..49"),
+        completed("locals", "17\n20\n15\n-3\n19\n19\n"),
+        stopped("assign", "9223372036854775807\n", "integer-overflow", "5", "55..60"),
+        completed("stack", "32\n128\n40\n40\n56\n136\n152\n136\n0\n"),
+        completed("calls", "1\n2\n3\n4\n1334\n100\n-4\n"),
+        stopped("divzero", "7\n", "division-by-zero", "11", "181..186"),
+        stopped("divmin", "8\n", "division-overflow", "1", "41..46"),
+        stopped("mulmax", "9223372036854775807\n", "integer-overflow", "3", "43..50"),
+        completed("beacons", "0\n2\n4\n2\n10\n"),
+        completed("classify", classes),
+        completed("digits", "1\n1\n2\n5\n19\n"),
+        completed("decide", "true\n0\n1\n2\ntrue\n10\n20\n30\n"),
+        completed("steps", "1\n20\n2\n3\ntrue\n"),
+        stopped("guarded", "1\n3\n", "division-by-zero", "23", "99..110"),
+        completed("full", lines),
+    ]);
+}

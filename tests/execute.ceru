@@ -1,84 +1,86 @@
 import "common.ceru" as test;
+import "cases.ceru" as cases;
 import "std:fs" as fs;
+import "std:string" as str;
 
-fn check(name: string, output: string, reason: string, node: string, stop: string) -> bool {
-    return check_origin(name, output, reason, node, stop, "", "");
+// One record per program. Escape controls so a newline in stdout cannot
+// start another record. Preserve UTF-8 bytes, including combining marks.
+fn quoted(text: string) -> string {
+    hex: = "0123456789abcdef";
+    mut data: = array_repeat::<u8>(0u8, 6 * byte_len(text) + 2);
+    data[0] = 34u8;
+    mut at: = 1;
+    for (mut i: = 0; i < byte_len(text); i = i + 1) {
+        c: = text[i];
+        if c == 34u8 || c == 92u8 || c < 32u8 || c == 127u8 {
+            data[at] = 92u8;
+            at = at + 1;
+            if c == 10u8 { data[at] = 110u8; }
+            else if c == 13u8 { data[at] = 114u8; }
+            else if c == 9u8 { data[at] = 116u8; }
+            else if c == 0u8 { data[at] = 48u8; }
+            else if c == 34u8 || c == 92u8 { data[at] = c; }
+            else {
+                data[at] = 117u8;
+                data[at + 1] = 123u8;
+                data[at + 2] = hex[i64(c) / 16];
+                data[at + 3] = hex[i64(c) % 16];
+                data[at + 4] = 125u8;
+                at = at + 4;
+            }
+        } else { data[at] = c; }
+        at = at + 1;
+    }
+    data[at] = 34u8;
+    return str::from_utf8(array_copy_range(data, 0, at + 1));
 }
 
-fn check_origin(name: string, output: string, reason: string, node: string, stop: string, file: string, origin: string) -> bool {
+fn compare(example: cases::Example) -> string {
+    name: = example.name;
     source: = concat(test::arg(0), concat("/", concat(name, ".ceru")));
     reference: = test::run("reference", array_copy(["run", source, "--diagnostic-format", "runtime-v1"]));
     generated: = test::run(name, array_repeat::<string>("", 0));
-    if generated.out != output || reference.out != output {
+    if generated.out != example.output || reference.out != example.output {
         print(concat("output mismatch ", name));
-        return false;
+        return "";
     }
-    if reason == "" {
+    if example.reason == "" {
         if reference.exit != 0 || generated.exit != 0 || reference.err != "" || generated.err != "" {
             print(concat("unexpected stop ", name));
-            return false;
+            return "";
         }
     } else {
-        bytes: = concat(" bytes=", stop);
-        expected: = concat("cerune: runtime-v1 code=", concat(reason, concat(" node=", concat(node, concat(file, concat(bytes, "\n"))))));
-        actual: = concat("ribune-v1 ", concat(reason, concat(bytes, concat(origin, "\n"))));
+        bytes: = concat(" bytes=", example.span);
+        node: = concat(" node=", concat(example.node, example.file));
+        expected: = concat("cerune: runtime-v1 code=", concat(example.reason, concat(node, concat(bytes, "\n"))));
+        actual: = concat("ribune-v1 ", concat(example.reason, concat(bytes, concat(example.origin, "\n"))));
         if reference.exit != 1 || generated.exit != 1 || reference.err != expected || generated.err != actual {
             print(concat("wrong stop ", name));
-            return false;
+            return "";
         }
     }
     print(concat("verified ", name));
-    return true;
+    mut line: = concat(name, " exit=");
+    if generated.exit == 0 { line = concat(line, "0"); }
+    else { line = concat(line, "1"); }
+    line = concat(line, concat(" stdout=", quoted(generated.out)));
+    if generated.exit == 1 {
+        line = concat(line, concat(" cerune=", quoted(reference.err)));
+        line = concat(line, concat(" ribune=", quoted(generated.err)));
+    }
+    return concat(line, "\n");
 }
 
 fn main() -> void {
     summary: = fs::read_text("compiled.txt", 128);
     if summary != test::summary() { return; }
-    if !check("letters", "朝\n港\0A\r\n\n7\ntrue\ntrue\n\nfalse\n", "", "", "") { return; }
-    if !check("operators", "<=\n4\n5\n2\n0\n", "", "", "") { return; }
-    if !check("quotes", "1\n2\ntrue\nfalse\n4\ntrue\n5\n20\n\n.globl injected_label\ninjected_label:\t#\n", "", "", "") { return; }
-    if !check("strstop", "港\n", "division-by-zero", "3", "47..50") { return; }
-    if !check("signals", "7\nfalse\n", "", "", "") { return; }
-    if !check("classifier", "7\n-1\n-1\n", "", "", "") { return; }
-    if !check("guardorder", "1\n3\n4\n3\n", "", "", "") { return; }
-    if !check("stopmatch", "9\n", "division-by-zero", "25", "82..85") { return; }
-    if !check("loopmatch", "4\n5\n", "", "", "") { return; }
-    if !check("gates", "2\ntrue\n5\nfalse\n8\n", "", "", "") { return; }
-    if !check("locks", "7\n2\n9\n3\n2\n5\n12\n7\n15\n", "", "", "") { return; }
-    if !check("across", "7\ntrue\n", "", "", "") { return; }
-    if !check("priority", "3\n3\n", "", "", "") { return; }
-    if !check("stopfield", "7\n3\n", "division-by-zero", "14", "110..117") { return; }
-    if !check("swap", "2\n1\n9\n", "", "", "") { return; }
-    if !check("falsebranch", "true\nfalse\n", "", "", "") { return; }
-    if !check("station", "8\n11\n4\n4\n", "", "", "") { return; }
-    if !check("mirror", "6\n9\n", "", "", "") { return; }
-    if !check_origin("coast", "3\n5\n", "division-by-zero", "3", "51..54", " file=2", " file=2 source=hazard.ceru") { return; }
-    if !check("harbour", "17\n-3\n", "", "", "") { return; }
-    if !check("limits", "0\n9223372036854775807\n-9223372036854775808\n", "", "", "") { return; }
-    if !check("overflow", "7\n", "integer-overflow", "3", "16..39") { return; }
-    if !check("underflow", "12\n", "integer-overflow", "3", "26..49") { return; }
-    if !check("locals", "17\n20\n15\n-3\n19\n19\n", "", "", "") { return; }
-    if !check("assign", "9223372036854775807\n", "integer-overflow", "5", "55..60") { return; }
-    if !check("stack", "32\n128\n40\n40\n56\n136\n152\n136\n0\n", "", "", "") { return; }
-    if !check("calls", "1\n2\n3\n4\n1334\n100\n-4\n", "", "", "") { return; }
-    if !check("divzero", "7\n", "division-by-zero", "11", "181..186") { return; }
-    if !check("divmin", "8\n", "division-overflow", "1", "41..46") { return; }
-    if !check("mulmax", "9223372036854775807\n", "integer-overflow", "3", "43..50") { return; }
-    if !check("beacons", "0\n2\n4\n2\n10\n", "", "", "") { return; }
-    mut classes: = "";
-    for (mut c: = 0; c < 256; c = c + 1) {
-        if c >= 48 && c < 58 { classes = concat(classes, "true\n"); }
-        else { classes = concat(classes, "false\n"); }
-        if (c >= 65 && c < 91) || c == 95 || (c >= 97 && c < 123) { classes = concat(classes, "true\n"); }
-        else { classes = concat(classes, "false\n"); }
+    examples: = cases::programs();
+    if array_len(examples) != 55 { print("incomplete suite"); return; }
+    mut report: = summary;
+    for (example: cases::Example in borrow examples) {
+        line: = compare(example);
+        if line == "" { return; }
+        report = concat(report, line);
     }
-    if !check("classify", classes, "", "", "") { return; }
-    if !check("digits", "1\n1\n2\n5\n19\n", "", "", "") { return; }
-    if !check("decide", "true\n0\n1\n2\ntrue\n10\n20\n30\n", "", "", "") { return; }
-    if !check("steps", "1\n20\n2\n3\ntrue\n", "", "", "") { return; }
-    if !check("guarded", "1\n3\n", "division-by-zero", "23", "99..110") { return; }
-    mut lines: = "";
-    for (mut i: = 0; i < 128; i = i + 1) { lines = concat(lines, "1\n"); }
-    if !check("full", lines, "", "", "") { return; }
-    fs::write_new("verified.txt", concat(summary, "letters 7 true true false\noperators <= 4 5 2 0\nquotes 1 2 true false 4 true 5 20\nstrstop bytes=47..50\nsignals 7 false\nclassifier 7 -1 -1\nguardorder 1 3 4 3\nstopmatch 9 bytes=82..85\nloopmatch 4 5\ngates 2 true 5 false 8\nlocks 7 2 9 3 2 5 12 7 15\nacross 7 true\npriority 3 3\nstopfield 7 3 bytes=110..117\nswap 2 1 9\nfalsebranch true false\nstation 8 11 4 4\nmirror 6 9\ncoast 3 5 hazard.ceru bytes=51..54\nharbour 17 -3\nlimits 0 MAX MIN\nfull 128 lines\noverflow 7 bytes=16..39\nunderflow 12 bytes=26..49\nlocals 17 20 15 -3 19 19\nassign MAX bytes=55..60\nstack 32 128 40 40 56 136 152 136 0\ncalls 1 2 3 4 1334 100 -4\ndivzero 7 bytes=181..186\ndivmin 8 bytes=41..46\nmulmax MAX bytes=43..50\nbeacons 0 2 4 2 10\nclassify 256 bytes x 2\ndigits 1 1 2 5 19\ndecide true 0 1 2 true 10 20 30\nsteps 1 20 2 3 true\nguarded 1 3 bytes=99..110\n"), 1024);
+    fs::write_new("verified.txt", report, 65536);
 }

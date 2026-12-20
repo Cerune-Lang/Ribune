@@ -1,3 +1,4 @@
+import "cases.ceru" as cases;
 // Only explicit executable paths may enter the test process registrations.
 import "std:env" as env;
 import "std:string" as str;
@@ -53,12 +54,10 @@ fn main() -> void {
     builders: = concat(builder, concat(",", second));
     fs::write_new("compile.json", concat(prefix, concat(",", concat(builders, "]}"))), 32768);
     mut execute: = prefix;
-    names: = ["letters", "operators", "quotes", "strstop",
-        "signals", "classifier", "guardorder", "stopmatch", "loopmatch",
-        "gates", "locks", "across", "priority", "stopfield", "swap", "falsebranch", "station", "mirror", "coast", "harbour", "limits", "full", "overflow", "underflow", "locals", "assign", "stack", "calls", "divzero", "divmin", "mulmax", "beacons", "decide", "guarded", "classify", "digits", "steps"];
-    for (mut i: = 0; i < array_len(names); i = i + 1) {
-        file: = concat(folder, concat("/", concat(names[i], suffix)));
-        execute = concat(execute, concat(",", target(names[i], file, root)));
+    examples: = cases::programs();
+    for (example: cases::Example in borrow examples) {
+        file: = concat(folder, concat("/", concat(example.name, suffix)));
+        execute = concat(execute, concat(",", target(example.name, file, root)));
     }
     fs::write_new("execute.json", concat(execute, "]}"), 32768);
 }
