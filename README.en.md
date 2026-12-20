@@ -243,7 +243,9 @@ match lamp {
 
 Include one unguarded arm for each variant. Use `red: _` to ignore a field. All arms of a `match` expression must yield the same type.
 
-[Ribuné's instruction definitions](src/ir.ceru) use the same syntax. The test compiles this file directly, including `callee`, which checks 21 kinds of instruction for a call. It expects the function number for `Call` and `-1` for both `Load` and `Print`.
+[Ribuné’s instructions](src/ir.ceru) use `Calculate` for all four arithmetic operations. To multiply the current value by 4, the instruction pairs `Arithmetic::Multiply` with an `Operand::Literal` holding `4`. Passing a comparison such as `Relation::Equal` as the operator produces a type diagnostic at that argument.
+
+[The recompilation test](tests/compile.ceru) asks Ribuné to read this file and compile its own `callee` function, which finds calls among 18 kinds of instruction. Running the result returns the function number for `Call` and `-1` for `Load`, `Calculate` and `Print`.
 
 ## Compile functions from Ribuné itself
 
@@ -303,7 +305,7 @@ The first `continue;` spans bytes `138..147` with LF line endings. Look it up in
 | --- | --- |
 | [Parser tests](tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` compares instruction counts, spans and errors on four routes. |
 | [Registration](tests/configure.ceru) | Lists executables, working directories, timeouts and output limits for each phase. |
-| [Instruction comparison](tests/compile.ceru) | Run two Native builds of Ribuné and the released HIR, MIR, SSA and VM executors. Compare all assembly for 55 programs and diagnostics for 146 rejected inputs. Check that both builds refuse to overwrite an existing file. |
+| [Instruction comparison](tests/compile.ceru) | Run two Native builds of Ribuné and the released HIR, MIR, SSA and VM executors. Compare all assembly for 55 programs and diagnostics for 147 rejected inputs. Check that both builds refuse to overwrite an existing file. |
 | Clang | Assembles and links the output of the native Ribuné compiler. It provides an independent reference for future Cerune tools. |
 | [Execution comparison](tests/execute.ceru) | Runs 55 executables and compares output, exit status, failure reason and position with both the Rust compiler's default executor and expected results. |
 
@@ -363,7 +365,7 @@ The [overflow example](examples/overflow.ceru) prints `7`, writes `ribune-v1 int
 
 ## Trace machine code back to an expression
 
-The [byte comparison project](Cerune.bytes.toml) uses the Cerune libraries from [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/a4dc3afb87a97be4180cdd45ca58d7523eeee051) and [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/8815585fb10ef1ca5f86157c80e7dbe21a3ba0ec). Counts exclude labels, which occupy no bytes.
+The [byte comparison project](Cerune.bytes.toml) uses the Cerune libraries from [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/651a66d51ddfba9ea11bcba77fb2033e8d22570d) and [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/8815585fb10ef1ca5f86157c80e7dbe21a3ba0ec). Counts exclude labels, which occupy no bytes.
 
 | Test | Harbour | 13 variables | Calls | Beacons | Gates | Signals | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -383,7 +385,16 @@ Source spans count UTF-8 bytes. On Windows, the instructions that disable output
 2. [The checker](tests/bytes.ceru) parses the source, asks Sashimi for the moves, argument register loads, additions, subtractions and comparisons, and uses Symnexa to calculate relative branch and call displacements. Short branches must also fit in a signed byte.
 3. The checker changes one byte at a time in a private copy for each of the 266 operations. The tests include offsets `rsp+120` and `rsp+128`, where the displacement grows from one to four bytes. It writes `bytes-ok.txt` only after detecting every change.
 
-The development compiler runs this check. It uses `std:bytes::read_le` to read four bytes each for the instruction and its destination. [CI](.github/workflows/native.yml) checks out the manifests and Cerune sources from the commits above into `target/Sashimi` and `target/Symnexa`. [Cerune.lock](Cerune.lock) checks SHA-256 hashes including source line endings. For a local copy, keep the LF bytes stored in Git, for example with `git -c core.autocrlf=false archive`. The execution tests cover the platform-specific I/O routines.
+For the [`byteops` example](tests/compile.ceru), the checker reads six arithmetic operations from ELF on Linux and COFF on Windows. It changes each byte in turn and records how many changes it caught in `arithmetic-ok.txt`. For example, `n/2` spans source bytes `47..50`. The table gives offsets from `main`. The end of each range is the start of the next instruction.
+
+| Target | Machine code for `n/2` | Overflow target | Division by zero target |
+| --- | ---: | ---: | ---: |
+| Linux | `184..233` | 948 | 879 |
+| Windows | `232..281` | 996 | 927 |
+
+The divisor in this example is always 2. Two execution tests exercise the traps. `divmin` divides the minimum `i64` by −1 and `divzero` divides by zero. The tests compare the stop reason, source range and output up to the failure.
+
+The development compiler runs the checker. It uses `std:bytes::read_le` to read three four-byte offsets per row. They locate the instruction, its destination and the division by zero handler. The third field is zero for all other operations. [CI](.github/workflows/native.yml) checks out the manifests and Cerune sources from the commits above into `target/Sashimi` and `target/Symnexa`. [Cerune.lock](Cerune.lock) checks SHA-256 hashes including source line endings. For a local copy, keep the LF bytes stored in Git, for example with `git -c core.autocrlf=false archive`. The execution tests cover the platform-specific I/O routines.
 
 For the [letter example](examples/letters.ceru), the test reads the string data from the same object file that goes to the linker. It changes one byte at a time across the seven lengths, payloads and extra line feeds. `text-ok.txt` records each offset and length and the 92 changes detected. The `access` row counts detected single-byte changes in the machine code that reads, checks and widens the byte in `i64(text[index])`.
 
@@ -395,7 +406,7 @@ For the [letter example](examples/letters.ceru), the test reads the string data 
 - Field defaults and comparison or display of whole values of named types remain future work. Compare or print individual fields such as `now.west.level` today.
 - A `fn` or `pub fn` takes zero to four parameters. Parameters and results can also use named types. Return at the end, in both arms of an `if`/`else` or in every arm of a `match`. Nesting of `if`, `else if`, `while`, `for` and `match` statements is limited to 24 levels. Top-level statements provide the entry point. Recursion and explicit `main` are unsupported. The expression parser allows 24 nested steps, counting entry into parentheses, arguments, field initializers, update bases, `match` expressions, subscripts, unary `-` and `!` and right operands.
 - For rejected input the compiler returns `ribune-v1 error`, a reason and a byte offset when applicable. Both a successful compilation and a reported input error return status 0. Callers use a fresh directory and check for both `ribune-v1 ok` and a new output file.
-- Ribuné can recompile twelve functions, `Frame`, `Instruction` and the five instruction enums from six of its own modules. The plan is to implement machine code and object generation in [Sashimi](https://github.com/Cerune-Lang/Sashimi) and linking in [Symnexa](https://github.com/Cerune-Lang/Symnexa) using Cerune. The check above uses both Cerune libraries. Clang still assembles and links the executable.
+- Ribuné can recompile twelve functions, `Frame`, `Instruction` and the six instruction enums from six of its own modules. The plan is to implement machine code and object generation in [Sashimi](https://github.com/Cerune-Lang/Sashimi) and linking in [Symnexa](https://github.com/Cerune-Lang/Symnexa) using Cerune. The check above uses both Cerune libraries. Clang still assembles and links the executable.
 - Ouroboros will manage generations, provenance, launch and time limits, and route selection.
 
 ## License

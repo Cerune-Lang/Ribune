@@ -41,7 +41,7 @@ jobs:
           GIT_CONFIG_VALUE_0: "false"
         with:
           repository: Cerune-Lang/Sashimi
-          ref: a4dc3afb87a97be4180cdd45ca58d7523eeee051
+          ref: 651a66d51ddfba9ea11bcba77fb2033e8d22570d
           path: target/Sashimi
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -133,7 +133,7 @@ jobs:
           name: comparison-${{ matrix.triple }}
           path: stage1/compiled.txt
           if-no-files-found: error
-      # Use ELF only to extract the bytes of the unlinked probe on both hosts.
+      # Extract the six shared probes as ELF. The byte and string tests below use the target format.
       - run: clang --target=x86_64-unknown-linux-gnu -c stage1/probe.s -o stage1/probe.o
       - run: ${{ matrix.objcopy }} -O binary --only-section=.text stage1/probe.o stage1/probe.bin
       - run: clang --target=x86_64-unknown-linux-gnu -c stage1/locals-probe.s -o stage1/locals-probe.o
@@ -150,6 +150,8 @@ jobs:
       - run: ${{ matrix.objcopy }} --dump-section=${{ matrix.data }}=stage1/letters.bin stage1/letters.o stage1/letters-copy.o
       - run: clang --target=${{ matrix.triple }} -c stage1/index-probe.s -o stage1/index-probe.o
       - run: ${{ matrix.objcopy }} --dump-section=.text=stage1/index-probe.bin stage1/index-probe.o stage1/index-copy.o
+      - run: clang --target=${{ matrix.triple }} -c stage1/arithmetic-probe.s -o stage1/arithmetic-probe.o
+      - run: ${{ matrix.objcopy }} --dump-section=.text=stage1/arithmetic-probe.bin stage1/arithmetic-probe.o stage1/arithmetic-copy.o
       - name: Compare Clang bytes with the Cerune libraries
         run: >-
           ./target/bootstrap/release/cerune${{ matrix.suffix }} project run bytes
@@ -163,6 +165,11 @@ jobs:
         with:
           name: string-offsets-${{ matrix.triple }}
           path: stage1/text-ok.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: arithmetic-offsets-${{ matrix.triple }}
+          path: stage1/arithmetic-ok.txt
           if-no-files-found: error
       - run: clang --target=${{ matrix.triple }} stage1/bytesample-native.s -o stage1/bytesample${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/bytetrivia-native.s -o stage1/bytetrivia${{ matrix.suffix }}
