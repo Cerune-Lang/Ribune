@@ -1,0 +1,13 @@
+// Copy three readings from a circular scale, leaving the original intact.
+mut readings: [u8] = array_repeat::<u8>(0, 6);
+for (mut i: = 0; i < array_len(readings); i = i + 1) {
+    readings[i] = u8((i + 8) % 10);
+}
+mut window: = array_copy_range(readings, 1, 4);
+readings[1] = 5;
+window[2] = 7;
+print(window[0]);
+print(window[1]);
+print(readings[3]);
+print(window[2]);
+print(array_len(array_copy_range(window, 3, 3)));

@@ -22,3 +22,26 @@ pub fn decimal_digits(n: i64) -> [u8] {
     }
     return digits;
 }
+
+// ASCII decimal operands for .byte, including the LF used by print.
+pub fn directive_bytes(value: string) -> [u8] {
+    mut bytes: = array_repeat::<u8>(0u8, 4 * byte_len(value) + 2);
+    mut used: = 0;
+    for (mut i: = 0; i < byte_len(value); i = i + 1) {
+        n: = i64(value[i]);
+        if n >= 100 {
+            bytes[used] = u8(48 + n / 100);
+            used = used + 1;
+        }
+        if n >= 10 {
+            bytes[used] = u8(48 + n / 10 % 10);
+            used = used + 1;
+        }
+        bytes[used] = u8(48 + n % 10);
+        bytes[used + 1] = 44u8;
+        used = used + 2;
+    }
+    bytes[used] = 49u8;
+    bytes[used + 1] = 48u8;
+    return array_copy_range(bytes, 0, used + 2);
+}

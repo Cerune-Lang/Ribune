@@ -233,6 +233,15 @@ jobs:
       - run: clang --target=${{ matrix.triple }} stage1/guarded-native.s -o stage1/guarded${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/classify-native.s -o stage1/classify${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/digits-native.s -o stage1/digits${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/ranges-native.s -o stage1/ranges${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/rem-native.s -o stage1/rem${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/remzero-native.s -o stage1/remzero${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/badlower-native.s -o stage1/badlower${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/backwards-native.s -o stage1/backwards${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/pastend-native.s -o stage1/pastend${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/rangeorder-native.s -o stage1/rangeorder${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/pressure-native.s -o stage1/pressure${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/directive-native.s -o stage1/directive${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/buffers-native.s -o stage1/buffers${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/orderbytes-native.s -o stage1/orderbytes${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/reclaim-native.s -o stage1/reclaim${{ matrix.suffix }}

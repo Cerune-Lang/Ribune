@@ -55,6 +55,10 @@ fn probe(file: string, source: string, native: string) -> void {
                     ir::Arithmetic::Subtract {} => {},
                     ir::Arithmetic::Multiply {} => {},
                     ir::Arithmetic::Divide {} => { failure = concat(".Lzero", label); },
+                    ir::Arithmetic::Remainder {} => {
+                        target = "main";
+                        failure = concat(".Lzero", label);
+                    },
                 }
             },
             ir::Action::Call { id: id, first: first, count: argc } => { target = concat(".Lfn", x64::decimal(id)); failure = ".Lfail"; },
@@ -66,6 +70,7 @@ fn probe(file: string, source: string, native: string) -> void {
             ir::Action::ByteLen {} => { return; },
             ir::Action::RepeatBytes { slot: _ } => { return; },
             ir::Action::CopyBytes { live: _ } => { return; },
+            ir::Action::RangeBytes { slot: _ } => { return; },
             ir::Action::IndexBytes { slot: _, read: _ } => { return; },
             ir::Action::WriteByte { slot: _, index: _ } => { return; },
             ir::Action::Concat { slot: _ } => { return; },
@@ -117,6 +122,8 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
     if name == "emitmain" && (!contains(native, " file=2 source=entry.ceru\n") ||
         !contains(native, "  call rb_concat\n")) { return false; }
     if name == "letters" && contains(native, "rb_concat") { return false; }
+    if name == "directive" && (!contains(native, " file=2 source=width.ceru\n") ||
+        !contains(native, "  call rb_range\n") || !contains(native, "  movq %rdx, %rax\n")) { return false; }
     if name == "digits" && (!contains(native, " file=2 source=width.ceru\n") ||
         !contains(native, "  call rb_repeat\n") || !contains(native, "  call rb_copy\n") ||
         contains(native, "rb_concat")) { return false; }
@@ -355,7 +362,7 @@ fn enum_cases() -> bool {
     if library == "" { return false; }
     fs::write_new("ir.ceru", library, 4095);
     if !check("signals", source("examples", "signals.ceru"), "72", "") { return false; }
-    if !check("classifier", "import \"ir.ceru\" as ir;\nprint(ir::callee(ir::Action::Call { id: 7, first: 1, count: 0 }));\nprint(ir::callee(ir::Action::Load { input: ir::Operand::Local { slot: 2 } }));\nprint(ir::callee(ir::Action::Calculate { operator: ir::Arithmetic::Multiply {}, input: ir::Operand::Literal { value: 4 } }));\nprint(ir::callee(ir::Action::Print {}));\nprint(ir::callee(ir::Action::Concat { slot: 2 }));\nprint(ir::effect(ir::Action::RepeatBytes { slot: 2 }).arrays);\n", "237", "") { return false; }
+    if !check("classifier", "import \"ir.ceru\" as ir;\nprint(ir::callee(ir::Action::Call { id: 7, first: 1, count: 0 }));\nprint(ir::callee(ir::Action::Load { input: ir::Operand::Local { slot: 2 } }));\nprint(ir::callee(ir::Action::Calculate { operator: ir::Arithmetic::Multiply {}, input: ir::Operand::Literal { value: 4 } }));\nprint(ir::callee(ir::Action::Print {}));\nprint(ir::callee(ir::Action::Concat { slot: 2 }));\nprint(ir::effect(ir::Action::RepeatBytes { slot: 2 }).arrays);\n", "236", "") { return false; }
     if !check("wrongoperator", "import \"ir.ceru\" as ir;\nprint(ir::callee(ir::Action::Calculate { operator: ir::Relation::Equal {}, input: ir::Operand::Literal { value: 4 } }));\n", "", "field-type byte=75") { return false; }
     if !check("guardorder", "enum E{A,B{n:i64}} fn read()->E{print(1);return E::B{n:3};}fn log(n:i64)->bool{print(n);return false;}fn level(e:E)->i64{match e{E::A{}=>{return 0;},E::B{n:v}=>{return v;}}}type P{x:i64,y:i64} p:=match read(){E::A{} if log(2)=>P{x:0,y:0},E::B{n:v} if log(v)=>P{x:1,y:0},E::A{}=>P{x:0,y:1},E::B{n:v}=>P{x:v+1,y:v}};print(p.x);print(level(E::B{n:p.y}));", "101", "") { return false; }
     if !check("stopmatch", "enum E{A,B{n:i64}} x:=E::B{n:0};print(9);match x{E::A{}=>{print(8);},E::B{n:v} if 1/v==0=>{print(7);},E::B{n:_}=>{print(6);}}print(5);", "38", "") { return false; }
@@ -385,6 +392,20 @@ fn enum_cases() -> bool {
 }
 
 fn array_cases() -> bool {
+    if !check("ranges", source("examples", "byte_range.ceru"), "75", "") { return false; }
+    if !check("rem", "print(-17 % 5);print(17 % -5);print(-17 % -5);print(-9223372036854775808 % -1);print(255u8 % 10);print(21 % 4 * 5);print(21 / 4 % 3);print(false && 1%0==0);", "31", "") { return false; }
+    if !check("remzero", "print(8);print(1u8%0u8);print(9);", "8", "") { return false; }
+    if !check("badlower", "fn data()->[u8]{print(1);return array_repeat::<u8>(2,3);}fn lo()->i64{print(2);return -1;}fn hi()->i64{print(3);return 1;}print(array_len(array_copy_range(data(),lo(),hi())));", "23", "") { return false; }
+    if !check("backwards", "a: = array_repeat::<u8>(8,3);print(5);b: = array_copy_range(a,3,2);", "14", "") { return false; }
+    if !check("pastend", "a: = array_repeat::<u8>(8,3);print(6);b: = array_copy_range(a,0,4);", "14", "") { return false; }
+    if !check("rangeorder", "fn hi()->i64{print(3);return 1/0;}a: = array_repeat::<u8>(8,3);b: = array_copy_range(a,-1,hi());", "17", "") { return false; }
+    if !check("pressure", "mut result: = array_repeat::<u8>(0,0);for(mut i: = 0;i<8192;i=i+1){result=array_copy_range(array_repeat::<u8>(u8(i%251),4),2,3);}print(result[0]);print(array_len(array_copy_range(array_repeat::<u8>(1,8388607),0,0)));", "45", "") { return false; }
+    if !check("wrongrange", "a: = array_copy_range(\"a\",0,1);", "", "expected-byte-array byte=22") { return false; }
+    if !check("wrongstart", "a: = array_copy_range(array_repeat::<u8>(1,1),0u8,1);", "", "expected-i64 byte=46") { return false; }
+    if !check("wrongend", "a: = array_copy_range(array_repeat::<u8>(1,1),0,true);", "", "expected-i64 byte=48") { return false; }
+    if !check("fewranges", "a: = array_copy_range(array_repeat::<u8>(1,1),0);", "", "argument-count byte=47") { return false; }
+    if !check("manyranges", "a: = array_copy_range(array_repeat::<u8>(1,1),0,1,2);", "", "argument-count byte=50") { return false; }
+    if !check("wrongrem", "print(5i64 % 2u8);", "", "operand-type byte=11") { return false; }
     if !check("buffers", source("examples", "buffers.ceru"), "89", "") { return false; }
     if !check("orderbytes", "fn at() -> i64 {print(1);return 1;}\nfn next(a:[u8]) -> u8 {print(2);return a[0]+1;}\nmut a: = array_repeat::<u8>(7,2);\na[at()]=next(a);\nprint(a[1]);\nprint(false && a[3] == 0);\nprint(array_len(array_repeat::<u8>(9, 0)));", "46", "") { return false; }
     if !check("reclaim", "s: = concat((\"A\"),\"B\");\nmut a: = array_repeat::<u8>(0,1);\nfor (mut i: = 0; i < 8192; i = i + 1) {\n    b: = array_repeat::<u8>(1,1);\n    a = b;\n}\nprint(a[0]);\nprint(s);", "37", "") { return false; }
@@ -434,7 +455,7 @@ fn byte_cases() -> bool {
     if !check("bytenested", "print(1);x:u8 = (255 + 1) - 1;print(x);", "10", "") { return false; }
     if !check("bytechain", "print(10);print(255+1-1u8);", "8", "") { return false; }
     if !check("bytesub", "print(5);print(0u8-1u8);", "6", "") { return false; }
-    if !check("byteops", "mut n:u8=1+2*3;print(n);n=255-n;print(n);print(n/2);print(i64(1+2*n));print(n>200);print(n==u8(248));", "44", "") { return false; }
+    if !check("byteops", "mut n:u8=1+2*3;print(n);n=255-n;print(n);print(n/2);print(n%10);print(i64(1+2*n));print(n>200);print(n==u8(248));", "48", "") { return false; }
     if !check("bytediv", "print(7);print(10u8/0u8);", "6", "") { return false; }
     if !check("bytenegof", "n: = 0 - 9223372036854775807 - 1;print(3);print(-n);", "9", "") { return false; }
     if !check("byteindex", "print(\"abc\"[1u8]);", "", "expected-i64 byte=12") { return false; }
@@ -489,7 +510,7 @@ fn string_cases() -> bool {
     if library == "" { return false; }
     fs::write_new("operator.ceru", library, 4095);
     if !check("letters", source("examples", "letters.ceru"), "78", "") { return false; }
-    if !check("operators", "import \"operator.ceru\" as op;\nprint(op::spelling(60,61));\nprint(op::precedence(op::spelling(60,61)));\nprint(op::precedence(\"+\"));\nprint(op::precedence(\"&&\"));\nprint(op::precedence(\"\"));\n", "214", "") { return false; }
+    if !check("operators", "import \"operator.ceru\" as op;\nprint(op::spelling(60,61));\nprint(op::precedence(op::spelling(60,61)));\nprint(op::precedence(\"+\"));\nprint(op::precedence(\"&&\"));\nprint(op::precedence(\"\"));\nprint(op::spelling(37,0));print(op::precedence(\"%\"));\n", "230", "") { return false; }
     if !check("quotes", "fn read(n:i64,s:string)->string{print(n);return s;}print(read(1,\"\\\";/*}//\\\\\")==read(2,\"\\\";/*}//\\\\\"));print(false && read(3,\"x\")==\"\");print(read(4,\"a\")!=\"aa\");print(byte_len(read(5,\"\\u{0}\\u{7f}\\u{80}\\u{7ff}\\u{800}\\u{ffff}\\u{10000}\\u{10ffff}\")));print(\"\\n.globl injected_label\\ninjected_label:\\t#\");", "53", "") { return false; }
     if !check("strstop", "fn next(s:string,n:i64)->string{print(s);print(8/n);return s;}print(next(\"港\",0)==\"港\");print(999);", "20", "") { return false; }
     if !check("badslash", "print(\"港\\q\");", "", "invalid-string-escape byte=10") { return false; }
@@ -540,7 +561,8 @@ fn main() -> void {
         fs::write_new(name, library, 4095);
     }
     if !check("classify", "import \"ascii.ceru\" as a;for (mut c: = 0; c < 256; c = c + 1) { print(a::digit(c)); print(a::initial(c)); }", "46", "") { return; }
-    if !check("digits", "import \"width.ceru\" as w;\nprint(w::decimal_width(0));print(w::decimal_width(9));print(w::decimal_width(10));print(w::decimal_width(12345));print(w::decimal_width(9223372036854775807));\nfn show(n:i64)->i64{\n    bytes: = w::decimal_digits(n);\n    for(mut i: = 0; i < array_len(bytes); i = i + 1) {print(bytes[i]);}\n    return array_len(bytes);\n}\nprint(show(0));print(show(9));print(show(12345));print(show(9223372036854775807));", "128", "") { return; }
+    if !check("digits", "import \"width.ceru\" as w;\nprint(w::decimal_width(0));print(w::decimal_width(9));print(w::decimal_width(10));print(w::decimal_width(12345));print(w::decimal_width(9223372036854775807));\nfn show(n:i64)->i64{\n    bytes: = w::decimal_digits(n);\n    for(mut i: = 0; i < array_len(bytes); i = i + 1) {print(bytes[i]);}\n    return array_len(bytes);\n}\nprint(show(0));print(show(9));print(show(12345));print(show(9223372036854775807));", "245", "") { return; }
+    if !check("directive", "import \"width.ceru\" as w;\nfn show(s:string)->i64{a: = w::directive_bytes(s);for(mut i: = 0; i<array_len(a); i=i+1){print(a[i]);}return array_len(a);}\nprint(show(\"\"));print(show(\"港\\0A\"));", "217", "") { return; }
     if !check("beacons", source("examples", "beacons.ceru"), "58", "") { return; }
     if !check("decide", "fn seen(n: i64) -> bool { print(n); return n != 0; }\nmut ready: bool = false;\nif ready && seen(9) { print(99); }\nready = !ready;\nprint(ready || seen(8));\nprint(seen(0) || seen(1) && seen(2));\nprint(choose(0 - 1));print(choose(0));print(choose(1));\nfn choose(n: i64) -> i64 {\n    // } and { are comments\n    if n < 0 { return 10; }\n    else if n == 0 { return 20; }\n    else if n < 2 { return 30; }\n    else { return 40; }\n}\n", "80", "") { return; }
     if !check("guarded", "mut i: = 0;\nwhile i < 4 {\n    i = i + 1;\n    if i == 2 { continue; }\n    print(i);\n    if i > 2 && 8 / (3 - i) == 1 { print(99); }\n}\nprint(0);\n", "36", "") { return; }
@@ -593,7 +615,7 @@ fn main() -> void {
     if !check("incomplete", "print(8);print(1+);", "", "expected-operand byte=17") { return; }
     if !check("range", "print(9223372036854775808);", "", "literal-out-of-range byte=6") { return; }
     if !check("trailing", "print(1);.text", "", "expected-name byte=9") { return; }
-    if !check("unsupported", "print(1%2);", "", "expected-operator-or-close-paren byte=7") { return; }
+    if !check("unsupported", "print(1^2);", "", "expected-operator-or-close-paren byte=7") { return; }
     if !check("duplicate", "x: = 1;x: = 2;", "", "duplicate-binding byte=7") { return; }
     if !check("self", "mut x: = x;", "", "unknown-binding byte=9") { return; }
     if !check("immutable", "x: = 1;x = 2;", "", "immutable-binding byte=7") { return; }
