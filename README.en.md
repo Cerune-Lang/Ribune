@@ -96,6 +96,21 @@ print(1); /* outer /* inner */
 
 The outer comment is still open, so `--check` reports `ribune-v1 error unterminated-block-comment byte=10`. The offset counts UTF-8 bytes from zero.
 
+### Check the same file with a saved copy of Ribuné
+
+A development build of Cerune that includes [#649](https://github.com/Cerune-Lang/Cerune/pull/649) can save Ribuné as IR and VM bytecode. Run these commands from the repository root with fresh output paths. Each JSON file includes Ribuné's own source code.
+
+```sh
+mkdir -p target
+cerune project build ir ribune --manifest Cerune.toml --allow-read . --include-sources -o target/ribune.ir.json
+cerune project build vm ribune --manifest Cerune.toml --allow-read . --include-sources -o target/ribune.vm.json
+
+cerune run-image ir target/ribune.ir.json --allow-stdin -- --check < examples/beacons.ceru
+cerune run-image vm target/ribune.vm.json --allow-stdin -- --check < examples/beacons.ceru
+```
+
+Both runs print `ribune-v1 checked instructions=58`, matching the executable above. The `--allow-stdin` flag lets the compiler read the program from standard input. Cerune passes `--check` after `--` to Ribuné.
+
 ## What changes after a copy?
 
 [The ship log](examples/ships.ceru) saves the count just after the arrivals in `snapshot`. Use `examples/ships.ceru` as input in the steps above. It prints the current count, the saved count, the initial count and the change since the snapshot, in order (`17`, `20`, `15`, `-3`).

@@ -96,6 +96,21 @@ print(1); /* outer /* inner */
 
 この例では外側が閉じていません。`--check` は `ribune-v1 error unterminated-block-comment byte=10` を返します。位置は入力の先頭を0とする UTF-8 のバイト数です。
 
+### 保存した Ribuné で同じファイルを調べる
+
+[Cerune #649](https://github.com/Cerune-Lang/Cerune/pull/649) を含む開発版では、Ribuné を IR と VM のバイトコードで保存できます。リポジトリの先頭で、出力先に新しいファイル名を指定します。各 JSON には Ribuné 自身のソースも入ります。
+
+```sh
+mkdir -p target
+cerune project build ir ribune --manifest Cerune.toml --allow-read . --include-sources -o target/ribune.ir.json
+cerune project build vm ribune --manifest Cerune.toml --allow-read . --include-sources -o target/ribune.vm.json
+
+cerune run-image ir target/ribune.ir.json --allow-stdin -- --check < examples/beacons.ceru
+cerune run-image vm target/ribune.vm.json --allow-stdin -- --check < examples/beacons.ceru
+```
+
+どちらも上の実行ファイルと同じ `ribune-v1 checked instructions=58` を返します。`--allow-stdin` で検査対象を標準入力から読み取れるようにし、`--` の後の `--check` を Ribuné に渡します。
+
 ## コピーした値はいつ変わるか
 
 [船の出入りを記録する例](examples/ships.ceru)では、入港した時点の船の数を `snapshot` に残します。上の手順の入力を `examples/ships.ceru` に替えると、現在の数、入港直後の数、初期値、入港直後からの増減の順に `17`、`20`、`15`、`-3` が出ます。
