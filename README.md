@@ -437,7 +437,7 @@ cerune project release package --receipt target/stage1-verification.json --build
 
 ## 機械語から元の式をたどる
 
-[機械語の試験](Cerune.bytes.toml)は [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/6dfe177c6374b3011549725d7341f332566ead16) と [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/8815585fb10ef1ca5f86157c80e7dbe21a3ba0ec) の Cerune 製ライブラリを使います。位置を示すラベルは命令数から除きます。
+[機械語の試験](Cerune.bytes.toml)は [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/51ddae63f6713ada22ce5b8bc4f1bec244bb48f6) と [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/8815585fb10ef1ca5f86157c80e7dbe21a3ba0ec) の Cerune 製ライブラリを使います。位置を示すラベルは命令数から除きます。
 
 | 試験 | 港 | 変数13個 | 関数呼出し | 灯り | 水門 | 信号灯 | 合計 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -469,7 +469,9 @@ Windows     40..46       15 + 5         54                145
 | Windows | `n/2` · `232..281` | 1061 | 992 |
 | Windows | `n%10` · `311..346` | — | 1200 |
 
-最小の `i64` を −1 で割ると、商は `i64` の範囲を超えます。剰余は 0 と求まるので、`%` はこの場合に除算命令を通らず 0 を返します。`divmin`、`divzero`、`remzero` では桁あふれ、除数 0 の除算と剰余について、停止理由、式の位置、停止までの出力を照合します。
+最小の `i64` を −1 で割ると、商は `i64` の範囲を超え、余りは 0 になります。Ribuné は `/` と `%` のどちらでも `cmpq $-1, %r10` で除数を調べます。照合プログラムは Sashimi の `CmpImm8To64` で −1 を1バイトの即値として表し、Clang が出力した4バイトの命令と比べます。
+
+`%` は先に `xorl %edx, %edx` で `rdx` を 0 にします。除数が −1 なら `movq %rdx, %rax` に直接飛び、0 を結果として返します。照合プログラムは `Xor32` と `Mov64` でこの2命令を再現し、分岐先が `movq` の先頭を指すことも確かめます。`divmin`、`divzero`、`remzero` では桁あふれ、除数 0 の除算と剰余について、停止理由、式の位置、停止までの出力を照合します。
 
 [手紙の例](examples/letters.ceru)では、実行ファイルを作る Object から文字列データも読みます。7個の文字列について、長さ、本文、表示用の改行の計92バイトを一つずつ変えて検出します。`text-ok.txt` には各文字列の開始位置と長さ、変更の検出数が残ります。`access` は `i64(text[index])` の読取りから拡張までの機械語を1バイトずつ変え、検出した数です。
 

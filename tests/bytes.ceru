@@ -92,11 +92,9 @@ fn division_end(borrow code: [u8], at: i64, overflow: i64, zero: i64, end: i64) 
     if end <= 0 || overflow < end || zero < end || zero == overflow { return -1; }
     test: = instruction(borrow code, at, isa::Instruction::Test64 { src: 10u8, dst: 10u8 });
     cmp: = after_jump(borrow code, test, isa::Condition::Equal {}, zero);
-    // cmpq $-1, %r10
-    if cmp < 0 || cmp + 4 > end || code[cmp] != 73 || code[cmp + 1] != 131 ||
-        code[cmp + 2] != 250 || code[cmp + 3] != 255 { return -1; }
+    skip: = instruction(borrow code, cmp, isa::Instruction::CmpImm8To64 { value: -1, dst: 10u8 });
     // cqto (2 bytes) and idivq %r10 (3 bytes) finish the operation.
-    min: = after_jump(borrow code, cmp + 4, isa::Condition::NotEqual {}, end - 5);
+    min: = after_jump(borrow code, skip, isa::Condition::NotEqual {}, end - 5);
     compare: = instruction(borrow code, min, isa::Instruction::MovAbs64 { value: 9223372036854775808u64, dst: 11u8 });
     branch: = instruction(borrow code, compare, isa::Instruction::Cmp64 { src: 11u8, dst: 0u8 });
     extend: = after_jump(borrow code, branch, isa::Condition::Equal {}, overflow);
@@ -111,18 +109,14 @@ fn remainder_end(borrow code: [u8], at: i64, zero: i64, end: i64) -> i64 {
     if zero < end || end > array_len(code) { return -1; }
     test: = instruction(borrow code, at, isa::Instruction::Test64 { src: 10u8, dst: 10u8 });
     clear: = after_jump(borrow code, test, isa::Condition::Equal {}, zero);
-    // xorl %edx, %edx and cmpq $-1, %r10
-    if clear < 0 || clear + 6 > end || code[clear] != 49 || code[clear + 1] != 210 ||
-        code[clear + 2] != 73 || code[clear + 3] != 131 || code[clear + 4] != 250 || code[clear + 5] != 255 {
-        return -1;
-    }
-    extend: = after_jump(borrow code, clear + 6, isa::Condition::Equal {}, end - 3);
+    cmp: = instruction(borrow code, clear, isa::Instruction::Xor32 { src: 2u8, dst: 2u8 });
+    skip: = instruction(borrow code, cmp, isa::Instruction::CmpImm8To64 { value: -1, dst: 10u8 });
+    // The branch lands on the final three-byte movq %rdx, %rax.
+    extend: = after_jump(borrow code, skip, isa::Condition::Equal {}, end - 3);
     divide: = instruction(borrow code, extend, isa::Instruction::SignExtendRax {});
     move: = instruction(borrow code, divide, isa::Instruction::SignedDiv64 { divisor: 10u8 });
-    if move < 0 || move + 3 != end || code[move] != 72 || code[move + 1] != 137 || code[move + 2] != 208 {
-        return -1;
-    }
-    return end;
+    if move != end - 3 { return -1; }
+    return instruction(borrow code, move, isa::Instruction::Mov64 { src: 2u8, dst: 0u8 });
 }
 
 fn arithmetic_end(borrow code: [u8], at: i64, operator: ir::Arithmetic, input: ir::Operand,
@@ -465,7 +459,7 @@ fn verify_arithmetic() -> bool {
         previous_end = end;
     }
     // 1+2*3, 255-n, n/2, n%10, 1+2*n in evaluation order.
-    if sequence != "*+-/%*+" { return false; }
+    if sequence != "*+-/%*+" || changed != 161 { return false; }
     fs::write_new("arithmetic-ok.txt", concat(report, concat("mutations ", concat(x64::decimal(changed), "\n"))), 1024);
     return true;
 }
