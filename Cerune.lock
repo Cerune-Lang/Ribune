@@ -8,9 +8,11 @@
     "target/Sashimi": {
       "name": "sashimi",
       "version": null,
-      "manifest_sha256": "4acc29902bff70be93f63fcf7b00c056e0253ddfb3571c41df6554d69761e5f5",
+      "manifest_sha256": "8af4250a8af94aa2b8b5a61f9a4d315742ea0efe109615456a55315712f6fcdf",
       "dependencies": {},
       "libraries": {
+        "labels": "target/Sashimi/cerune/labels.ceru",
+        "object": "target/Sashimi/cerune/object.ceru",
         "x64": "target/Sashimi/cerune/x64.ceru"
       }
     },
@@ -25,8 +27,14 @@
     }
   },
   "sources": {
-    "target/Sashimi/cerune/x64.ceru": "b7577f8e7277444de12abe7f46e10950c6d87c16c17464b7d5d1efce95de90f5",
+    "target/Sashimi/cerune/labels.ceru": "30e11458974967b9533a8c8e6e8b39e231e1fc1917ab50e23ed73cfc61647a7a",
+    "target/Sashimi/cerune/object.ceru": "cadfa4caf8949948a42c56bf1d203e4422fec516ed84d2ff709984a176eeeb83",
+    "target/Sashimi/cerune/x64.ceru": "463a7b4a3cd5c231c2ade76295d0ee06dd49f92236c561d45e5eafedba2d472b",
     "target/Symnexa/examples/pc32/lib/pc32.ceru": "27c839eab6581b0c103f8db1ea9b57c9af72fdb860b4914570a4695ac40bb1de"
   },
-  "imports": {}
+  "imports": {
+    "target/Sashimi/cerune/labels.ceru": {
+      "x64.ceru": "target/Sashimi/cerune/x64.ceru"
+    }
+  }
 }

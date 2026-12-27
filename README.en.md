@@ -437,7 +437,7 @@ The [overflow example](examples/overflow.ceru) prints `7`, writes `ribune-v1 int
 
 ## Trace machine code back to an expression
 
-The [byte comparison project](Cerune.bytes.toml) uses the Cerune libraries from [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/6dfe177c6374b3011549725d7341f332566ead16) and [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/8815585fb10ef1ca5f86157c80e7dbe21a3ba0ec). Counts exclude labels, which occupy no bytes.
+The [byte comparison project](Cerune.bytes.toml) uses the Cerune libraries from [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/51ddae63f6713ada22ce5b8bc4f1bec244bb48f6) and [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/8815585fb10ef1ca5f86157c80e7dbe21a3ba0ec). Counts exclude labels, which occupy no bytes.
 
 | Test | Harbour | 13 variables | Calls | Beacons | Gates | Signals | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -469,7 +469,9 @@ For the [`byteops` example](tests/compile.ceru), the checker reads seven arithme
 | Windows | `n/2` · `232..281` | 1061 | 992 |
 | Windows | `n%10` · `311..346` | — | 1200 |
 
-Dividing the minimum `i64` by −1 overflows, but its remainder is zero. For this divisor `%` returns zero without executing the division instruction. The `divmin`, `divzero` and `remzero` tests check the stop reason, expression span and prior output for overflow and for both operations with a zero divisor.
+Dividing the minimum `i64` by −1 overflows the quotient and gives a remainder of zero. Ribuné checks the divisor with `cmpq $-1, %r10` for both `/` and `%`. The checker uses Sashimi’s `CmpImm8To64` to encode −1 as a one-byte immediate and compares the resulting four-byte instruction with Clang’s output.
+
+For `%`, Ribuné first clears `rdx` with `xorl %edx, %edx`. If the divisor is −1, it jumps straight to `movq %rdx, %rax` to return zero. The checker encodes those two instructions with `Xor32` and `Mov64` and verifies that the jump lands at the start of `movq`. The `divmin`, `divzero` and `remzero` tests check the stop reason, expression span and prior output for overflow and for both operations with a zero divisor.
 
 Cerune v0.12.0 runs the checker. It uses `std:bytes::read_le` to read three four-byte offsets per row. They locate the instruction, its destination and an optional error handler. The third field identifies a call or print failure or a zero divisor in division or remainder, and is zero when unused. [CI](.github/workflows/native.yml) checks out the manifests and Cerune sources from the commits above into `target/Sashimi` and `target/Symnexa`. [Cerune.lock](Cerune.lock) checks SHA-256 hashes including source line endings. For a local copy, keep the LF bytes stored in Git, for example with `git -c core.autocrlf=false archive`. The execution tests cover the platform-specific I/O routines.
 
