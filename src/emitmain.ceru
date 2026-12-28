@@ -1,0 +1,12 @@
+// Generate both target variants with the functions used by Ribuné itself.
+import "entry.ceru" as rt;
+import "runtime.ceru" as io;
+
+fn main() -> void {
+    print(rt::start(false, "40", false));
+    print(rt::start(true, "56", true));
+    print(rt::finish("56"));
+    print(io::runtime(false));
+    print(io::runtime(true));
+    return;
+}
