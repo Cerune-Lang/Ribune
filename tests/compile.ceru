@@ -113,7 +113,8 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
         }
         text: = fs::read_text(output, 131072);
         if i == 0 { native = text; }
-        if text == "" || text != native || contains(text, "injected_label") {
+        // Check the first output for the injected label. All others must match it byte for byte.
+        if text == "" || text != native || (i == 0 && contains(text, "injected_label")) {
             print(name);
             print(routes[i]);
             return false;
