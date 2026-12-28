@@ -437,7 +437,7 @@ cerune project release package --receipt target/stage1-verification.json --build
 
 ## 機械語から元の式をたどる
 
-[機械語の試験](Cerune.bytes.toml)は [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/51ddae63f6713ada22ce5b8bc4f1bec244bb48f6) と [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/8815585fb10ef1ca5f86157c80e7dbe21a3ba0ec) の Cerune 製ライブラリを使います。位置を示すラベルは命令数から除きます。
+[機械語の試験](Cerune.bytes.toml)は [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/3da39eb3fc94be818f973e0bfa50d7482f1a1fa7) と [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/8815585fb10ef1ca5f86157c80e7dbe21a3ba0ec) の Cerune 製ライブラリを使います。位置を示すラベルは命令数から除きます。
 
 | 試験 | 港 | 変数13個 | 関数呼出し | 灯り | 水門 | 信号灯 | 合計 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -473,7 +473,11 @@ Windows     40..46       15 + 5         54                145
 
 `%` は先に `xorl %edx, %edx` で `rdx` を 0 にします。除数が −1 なら `movq %rdx, %rax` に直接飛び、0 を結果として返します。照合プログラムは `Xor32` と `Mov64` でこの2命令を再現し、分岐先が `movq` の先頭を指すことも確かめます。`divmin`、`divzero`、`remzero` では桁あふれ、除数 0 の除算と剰余について、停止理由、式の位置、停止までの出力を照合します。
 
-[手紙の例](examples/letters.ceru)では、実行ファイルを作る Object から文字列データも読みます。7個の文字列について、長さ、本文、表示用の改行の計92バイトを一つずつ変えて検出します。`text-ok.txt` には各文字列の開始位置と長さ、変更の検出数が残ります。`access` は `i64(text[index])` の読取りから拡張までの機械語を1バイトずつ変え、検出した数です。
+[手紙の例](examples/letters.ceru)では、実行ファイルを作る Object から文字列データも読みます。7個の文字列について、長さ、本文、表示用の改行の計92バイトを一つずつ変えて検出します。`text-ok.txt` には各文字列の開始位置と長さ、変更の検出数が残ります。
+
+`i64(text[index])` では、まず rax の添字を r10 が指すバイト数と比較します。範囲内なら先頭8バイトの長さを飛ばして本文を1バイト読み、範囲外なら −1 を入れます。次の符号なし比較で 255 を超えたら変換失敗の処理に移ります。
+
+[照合プログラム](tests/bytes.ceru)は Sashimi の `CmpLoad64`、`MovzxIndexed8To64`、`MovImm32To64`、`CmpRaxImm32` でこの4命令を組み立てます。読取り、バイトへの変換、整数への拡張が始まる位置と、失敗時の飛び先も調べます。`text-ok.txt` の `access` は機械語41バイト、`access-table` は位置表40バイトを1バイトずつ変えたときの検出数です。位置表では1命令につき1行、計3行に続けて、拡張後の次の命令の位置まで確認します。
 
 この検査は v0.12.0 で実行します。`std:bytes::read_le` で命令の位置、移動先、失敗時の移動先を各4バイトずつ読みます。3番目は関数呼出しや表示の失敗、または除算や剰余で除数が 0のときの移動先です。使わない行には 0 が入ります。[CI](.github/workflows/native.yml) は上記コミットから `target/Sashimi` と `target/Symnexa` に設定と Cerune ソースを取得します。[Cerune.lock](Cerune.lock) はソースの改行も含めて SHA-256 を照合します。手元で展開するときも、`git -c core.autocrlf=false archive` などで Git に記録された LF を保ってください。OS ごとの入出力は実行結果で確かめます。
 

@@ -29,7 +29,7 @@
   "sources": {
     "target/Sashimi/cerune/labels.ceru": "30e11458974967b9533a8c8e6e8b39e231e1fc1917ab50e23ed73cfc61647a7a",
     "target/Sashimi/cerune/object.ceru": "cadfa4caf8949948a42c56bf1d203e4422fec516ed84d2ff709984a176eeeb83",
-    "target/Sashimi/cerune/x64.ceru": "463a7b4a3cd5c231c2ade76295d0ee06dd49f92236c561d45e5eafedba2d472b",
+    "target/Sashimi/cerune/x64.ceru": "729108c2f28fad4ecd7ad05e8eb40c027e729434165630bea7c4fd63003290af",
     "target/Symnexa/examples/pc32/lib/pc32.ceru": "27c839eab6581b0c103f8db1ea9b57c9af72fdb860b4914570a4695ac40bb1de"
   },
   "imports": {

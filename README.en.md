@@ -437,7 +437,7 @@ The [overflow example](examples/overflow.ceru) prints `7`, writes `ribune-v1 int
 
 ## Trace machine code back to an expression
 
-The [byte comparison project](Cerune.bytes.toml) uses the Cerune libraries from [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/51ddae63f6713ada22ce5b8bc4f1bec244bb48f6) and [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/8815585fb10ef1ca5f86157c80e7dbe21a3ba0ec). Counts exclude labels, which occupy no bytes.
+The [byte comparison project](Cerune.bytes.toml) uses the Cerune libraries from [Sashimi](https://github.com/Cerune-Lang/Sashimi/tree/3da39eb3fc94be818f973e0bfa50d7482f1a1fa7) and [Symnexa](https://github.com/Cerune-Lang/Symnexa/tree/8815585fb10ef1ca5f86157c80e7dbe21a3ba0ec). Counts exclude labels, which occupy no bytes.
 
 | Test | Harbour | 13 variables | Calls | Beacons | Gates | Signals | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -475,7 +475,11 @@ For `%`, Ribuné first clears `rdx` with `xorl %edx, %edx`. If the divisor is �
 
 Cerune v0.12.0 runs the checker. It uses `std:bytes::read_le` to read three four-byte offsets per row. They locate the instruction, its destination and an optional error handler. The third field identifies a call or print failure or a zero divisor in division or remainder, and is zero when unused. [CI](.github/workflows/native.yml) checks out the manifests and Cerune sources from the commits above into `target/Sashimi` and `target/Symnexa`. [Cerune.lock](Cerune.lock) checks SHA-256 hashes including source line endings. For a local copy, keep the LF bytes stored in Git, for example with `git -c core.autocrlf=false archive`. The execution tests cover the platform-specific I/O routines.
 
-For the [letter example](examples/letters.ceru), the test reads the string data from the same object file that goes to the linker. It changes one byte at a time across the seven lengths, payloads and extra line feeds. `text-ok.txt` records each offset and length and the 92 changes detected. The `access` row counts detected single-byte changes in the machine code that reads, checks and widens the byte in `i64(text[index])`.
+For the [letter example](examples/letters.ceru), the test reads the string data from the same object file that goes to the linker. It changes one byte at a time across the seven lengths, payloads and extra line feeds. `text-ok.txt` records each offset and length and the 92 changes detected.
+
+For `i64(text[index])`, Ribuné compares the index in rax with the byte count at the address in r10. It skips the eight-byte length to read a byte in range and loads −1 otherwise. An unsigned comparison against 255 sends the latter case to the conversion failure handler.
+
+[The checker](tests/bytes.ceru) uses Sashimi’s `CmpLoad64`, `MovzxIndexed8To64`, `MovImm32To64` and `CmpRaxImm32` to encode those four instructions. It checks where the read, byte conversion and widening start and where conversion failure branches. In `text-ok.txt`, `access` and `access-table` count the detected single-byte changes across 41 bytes of machine code and 40 bytes of offsets. The latter cover three rows plus the start of the instruction after widening.
 
 ## Scope and next steps
 
