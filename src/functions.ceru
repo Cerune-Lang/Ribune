@@ -4,7 +4,9 @@ import "lex.ceru" as lex;
 import "tokens.ceru" as tokens;
 import "model.ceru" as m;
 
-pub type Index { headers: [m::Header], error: string, at: i64 }
+// A top-level region spans the file after imports. A function region ends at its closing brace.
+pub type Region { start: i64, end: i64, top_level: bool }
+pub type Index { headers: [m::Header], entry: Region, error: string, at: i64 }
 
 pub fn empty() -> [m::Header] {
     h: = m::Header { source: 0, exposed: false, name: "", name_at: 0, parameters: m::no_bindings(), argument_words: 0, result: m::INT, start: 0, body: 0, end: 0 };
@@ -12,13 +14,15 @@ pub fn empty() -> [m::Header] {
 }
 
 fn fail(reason: string, at: i64) -> Index {
-    return Index { headers: empty(), error: reason, at: at };
+    return Index { headers: empty(), entry: Region { start: 0, end: 0, top_level: true }, error: reason, at: at };
 }
 
 // Collect signatures first so calls may precede the definition.
 pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import],
         borrow types: [m::Definition]) -> Index {
     mut headers: = empty();
+    mut entry: = Region { start: from, end: byte_len(text), top_level: true };
+    mut first_statement: = -1;
     mut pos: = from;
     while pos < byte_len(text) {
         start: = pos;
@@ -32,17 +36,21 @@ pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import],
         }
         if keyword != "fn" {
             if keyword == "import" { return fail("late-import", pos); }
-            if source != 0 && keyword != "type" && keyword != "enum" { return fail("module-statement", pos); }
+            if keyword != "type" && keyword != "enum" {
+                if source != 0 { return fail("module-statement", pos); }
+                if first_statement < 0 { first_statement = pos; }
+            }
             pos = lex::skip(text, tokens::scan(text, pos, false) + 1);
             continue;
         }
-        if array_len(headers) >= 128 { return fail("instruction-limit", start); }
         name_at: = lex::skip(text, pos + 2);
         name: = tokens::word(text, name_at);
         if !tokens::identifier(name) { return fail("expected-name", name_at); }
         if name == "concat" || name == "byte_len" || name == "array_len" ||
             name == "array_repeat" || name == "array_copy_range" || name == "u8" || name == "i64" { return fail("reserved-function", name_at); }
-        if name == "main" && source == 0 { return fail("explicit-main-unsupported", name_at); }
+        is_entry: = name == "main" && source == 0;
+        if is_entry && !entry.top_level { return fail("duplicate-function", name_at); }
+        if !is_entry && array_len(headers) >= 128 { return fail("instruction-limit", start); }
         if m::import_id(borrow imports, source, name) >= 0 { return fail("alias-conflict", name_at); }
         if m::function_id(borrow headers, source, name) >= 0 { return fail("duplicate-function", name_at); }
         pos = lex::skip(text, name_at + byte_len(name));
@@ -51,6 +59,7 @@ pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import],
         mut parameters: = m::no_bindings();
         mut words: = 0;
         if lex::peek(text, pos) != 41 {
+            if is_entry { return fail("main-parameters", pos); }
             while true {
                 if array_len(parameters) == 4 { return fail("parameter-limit", pos); }
                 arg: = tokens::word(text, pos);
@@ -78,20 +87,32 @@ pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import],
             return fail("expected-return-arrow", pos);
         }
         pos = lex::skip(text, pos + 2);
-        result: = products::read(text, pos, source, borrow imports, borrow types, exposed);
-        if result.error != "" { return fail(result.error, result.at); }
-        pos = result.at;
+        mut kind: = m::INT;
+        if is_entry {
+            if tokens::word(text, pos) != "void" { return fail("main-return-type", pos); }
+            pos = lex::skip(text, pos + 4);
+        } else {
+            result: = products::read(text, pos, source, borrow imports, borrow types, exposed);
+            if result.error != "" { return fail(result.error, result.at); }
+            kind = result.kind;
+            pos = result.at;
+        }
         if lex::peek(text, pos) != 123 { return fail("expected-function-body", pos); }
         body: = lex::skip(text, pos + 1);
         end: = tokens::scan(text, body, true);
         if end == byte_len(text) { return fail("expected-close-brace", end); }
-        headers = array_append(headers, m::Header {
-            source: source, exposed: exposed, name: name, name_at: name_at, parameters: parameters,
-            argument_words: words, result: result.kind, start: start, body: body, end: end
-        });
+        if is_entry {
+            entry = Region { start: body, end: end, top_level: false };
+        } else {
+            headers = array_append(headers, m::Header {
+                source: source, exposed: exposed, name: name, name_at: name_at, parameters: parameters,
+                argument_words: words, result: kind, start: start, body: body, end: end
+            });
+        }
         pos = lex::skip(text, end + 1);
     }
-    return Index { headers: headers, error: "", at: pos };
+    if !entry.top_level && first_statement >= 0 { return fail("mixed-main", first_statement); }
+    return Index { headers: headers, entry: entry, error: "", at: pos };
 }
 
 // Until calls have a depth guard, reject even conditional cycles. Inspect

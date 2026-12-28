@@ -2,6 +2,19 @@ import "../src/model.ceru" as m;
 import "../src/parser.ceru" as parser;
 
 fn main() -> void {
+    empty: = parser::parse("fn main()->void{}");
+    print(empty.error == "" && empty.count == 0);
+    prefix: = "// 港\nfn main()->void{print(";
+    direct: = parser::parse(concat(prefix, "8);}"));
+    print(direct.error == "" && direct.count == 2 && direct.entry.code[0].start == byte_len(prefix));
+    print(parser::parse("fn main(x:i64)->void{}").error);
+    print(parser::parse("fn main()->void{}fn main()->void{}").error);
+    print(parser::parse("print(1);fn main()->void{}").error);
+    mixed: = parser::parse("fn main()->void{}print(1);");
+    print(mixed.error == "mixed-main" && mixed.at == byte_len("fn main()->void{}"));
+    print(parser::parse("fn main()->void{return 1;}").error);
+    print(parser::parse("fn main()->void{return}").error);
+    print(parser::parse("fn main()->void{return;print(1);}").error);
     parsed: = parser::parse("print(15+5-3);");
     print(array_len(parsed.entry.code));
     print(parsed.entry.code[0].start);
