@@ -1,0 +1,63 @@
+import "../src/ascii.ceru" as ascii;
+import "../src/ir.ceru" as ir;
+import "../src/lex.ceru" as lex;
+import "../src/x64.ceru" as x64;
+
+fn at(text: string, pos: i64, part: string) -> bool {
+    if pos + byte_len(part) > byte_len(text) { return false; }
+    for (mut i: = 0; i < byte_len(part); i = i + 1) {
+        if text[pos + i] != part[i] { return false; }
+    }
+    return true;
+}
+
+// Return the first entry operation with a missing or incorrect pair, or -1.
+// Mark operations get their own pair even when the next label has the same address.
+pub fn mismatch(text: string, borrow code: [ir::Instruction]) -> i64 {
+    mut pos: = 0;
+    mut i: = 0;
+    while pos < byte_len(text) {
+        if at(text, pos, "# rb function=") { break; }
+        if at(text, pos, ".Lrb") { return i; }
+        if at(text, pos, "# rb ") && ascii::digit(lex::peek(text, pos + 5)) {
+            if i >= array_len(code) { return i; }
+            id: = x64::decimal(i);
+            span: = concat(x64::decimal(code[i].start), concat("..", x64::decimal(code[i].end)));
+            comment: = concat("# rb ", concat(id, concat(" bytes=", span)));
+            pair: = concat(comment, concat("\n.Lrb", concat(id, ":\n")));
+            if !at(text, pos, pair) { return i; }
+            i = i + 1;
+            pos = pos + byte_len(pair);
+            continue;
+        }
+        // Only line starts count. A jump operand may also contain .Lrb.
+        while pos < byte_len(text) && text[pos] != 10u8 { pos = pos + 1; }
+        pos = pos + 1;
+    }
+    if i != array_len(code) { return i; }
+    return -1;
+}
+
+pub fn check_examples() -> bool {
+    mark: = ir::Action::Mark { label: ir::Label::Head {}, site: 12 };
+    code: = array_copy([
+        ir::Instruction { action: mark, start: 12, end: 17, clear_from: -1 },
+        ir::Instruction { action: ir::Action::Print {}, start: 21, end: 30, clear_from: -1 }
+    ]);
+    head: = "# rb local=0 name-bytes=5..6 rsp+32\n# rb 0 bytes=12..17\n.Lrb0:\n";
+    tail: = "  jmp .Lrb0\n# rb function=0 name-bytes=40..41\n# rb 2 bytes=45..49\n.Lrb2:\n";
+    row: = "# rb 1 bytes=21..30\n.Lrb1:\n";
+    if mismatch(concat(head, concat(row, tail)), borrow code) != -1 { return false; }
+    for (changed: string in [
+        "# rb 1 bytes=21..31\n.Lrb1:\n",
+        "# rb 1 bytes=22..30\n.Lrb1:\n",
+        "# rb 0 bytes=21..30\n.Lrb1:\n",
+        "# rb 1 bytes=21..30\n.Lrb2:\n",
+        "# rb 1 bytes=21..30\n",
+        ".Lrb1:\n",
+        ""
+    ]) {
+        if mismatch(concat(head, concat(changed, tail)), borrow code) != 1 { return false; }
+    }
+    return mismatch(concat(head, concat(row, row)), borrow code) == 2;
+}

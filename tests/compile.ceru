@@ -2,6 +2,7 @@ import "../src/ir.ceru" as ir;
 import "std:fs" as fs;
 import "std:string" as str;
 import "common.ceru" as test;
+import "annotations.ceru" as annotations;
 import "../src/parser.ceru" as frontend;
 import "../src/x64.ceru" as x64;
 
@@ -36,16 +37,15 @@ fn contains(text: string, part: string) -> bool {
 // Clang resolves these label differences after choosing short or near jumps.
 // Each row records three u32 offsets from main. The third locates either
 // the zero-divisor handler or the failure path after a call or print.
-fn probe(file: string, source: string, native: string) -> void {
-    program: = frontend::parse(source);
+fn probe(file: string, native: string, borrow code: [ir::Instruction]) -> void {
     // Linux finishes in .note.GNU-stack. Keep the offset table beside the code.
     mut text: = concat(native, ".text\n");
-    for (mut i: = 0; i < array_len(program.entry.code); i = i + 1) {
+    for (mut i: = 0; i < array_len(code); i = i + 1) {
         label: = x64::decimal(i);
         text = concat(text, concat(".long .Lrb", concat(label, " - main, ")));
         mut target: = "main";
         mut failure: = "main";
-        match program.entry.code[i].action {
+        match code[i].action {
             ir::Action::Load { input: input } => {},
             ir::Action::Store { slot: slot } => {},
             ir::Action::Calculate { operator: operator, input: _ } => {
@@ -127,17 +127,18 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
     if name == "digits" && (!contains(native, " file=2 source=width.ceru\n") ||
         !contains(native, "  call rb_repeat\n") || !contains(native, "  call rb_copy\n") ||
         contains(native, "rb_concat")) { return false; }
-    if name == "byteat" { probe("index-probe.s", source, native); }
-    if name == "byteops" { probe("arithmetic-probe.s", source, native); }
+    mut probe_file: = "";
+    if name == "byteat" { probe_file = "index-probe.s"; }
+    if name == "byteops" { probe_file = "arithmetic-probe.s"; }
     if name == "signals" {
         if !contains(native, "# rb variant=Dark byte=") || !contains(native, "# rb variant=Light byte=")
             || !contains(native, " tag=1\n") || !contains(native, " offset=8 type=i64\n") { return false; }
-        probe("signals-probe.s", source, native);
+        probe_file = "signals-probe.s";
     }
     if name == "gates" {
         if !contains(native, "# rb field=east byte=") || !contains(native, " offset=16 type=0\n")
             || !contains(native, " rsp+64 type=1\n") { return false; }
-        probe("gates-probe.s", source, native);
+        probe_file = "gates-probe.s";
     }
     if name == "stack" && (!contains(native, "# rb type=0 file=2 ") ||
         !contains(native, "# rb field=destination byte=")) { return false; }
@@ -148,7 +149,7 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
     if name == "coast" && !contains(native, "bytes=51..54 file=2 source=hazard.ceru\n") { return false; }
     if name == "harbour" {
         if !contains(native, "# rb 1 bytes=40..46\n") { return false; }
-        probe("probe.s", source, native);
+        probe_file = "probe.s";
         for (route: string in ["native", "current"]) {
             retry: = compile(route, file, "harbour-native.s");
             if retry.exit != 1 || retry.out != "" || fs::read_text("harbour-native.s", 131072) != native {
@@ -160,12 +161,24 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
     if name == "locals" {
         if !contains(native, "# rb local=0 name-bytes=8..13 rsp+32\n")
             || !contains(native, "movq 128(%rsp), %r10\n") { return false; }
-        probe("locals-probe.s", source, native);
+        probe_file = "locals-probe.s";
     }
-    if name == "beacons" { probe("beacons-probe.s", source, native); }
+    if name == "beacons" { probe_file = "beacons-probe.s"; }
     if name == "calls" {
         if !contains(native, "# rb function=0 name-bytes=") { return false; }
-        probe("calls-probe.s", source, native);
+        probe_file = "calls-probe.s";
+    }
+    if probe_file != "" {
+        program: = frontend::parse(source);
+        if program.error != "" { print(program.error); return false; }
+        bad: = annotations::mismatch(native, borrow program.entry.code);
+        if bad >= 0 {
+            print(name);
+            print("entry source annotation mismatch at operation");
+            print(bad);
+            return false;
+        }
+        probe(probe_file, native, borrow program.entry.code);
     }
     print(name);
     return true;
@@ -531,6 +544,7 @@ fn string_cases() -> bool {
 }
 
 fn main() -> void {
+    if !annotations::check_examples() { print("annotation checks failed"); return; }
     if !array_cases() || !byte_cases() || !string_cases() || !concat_cases() { return; }
     if !enum_cases() { return; }
     if !check_limits() || !product_limits() || !module_cases() || !product_cases() { return; }

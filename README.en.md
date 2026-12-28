@@ -454,6 +454,8 @@ Windows       40..46       15 + 5            54                145
 
 Source spans count UTF-8 bytes. On Windows, the instructions that disable output newline translation take 40 bytes before the expression in this example. The target column shows the destination of a call (including the print routine) and zero for a load or store.
 
+The assembly marks this expression with `# rb 1 bytes=40..46`, followed by `.Lrb1:` on the next line. Before assembly, the [annotation check](tests/annotations.ceru) parses the source again and compares each instruction number, source span and label in order. It checks all 362 entry operations in the six examples above plus `byteat` and `byteops`, including labels that share an address. This catches a wrong source span even when the machine code is identical.
+
 1. [The probe](tests/compile.ceru) appends label differences to a copy of the generated assembly. Clang resolves the offsets. Both hosts use ELF to extract the probe's `.text` bytes. The executable uses the original assembly.
 2. [The checker](tests/bytes.ceru) parses the source and asks Symnexa to calculate the displacement from the end of each jump or call. It uses Sashimi to encode the complete instructions, including the register tests and jumps to the failure handler. A short branch must fit in a signed byte.
 3. For each of the 266 operations, the checker changes one byte at a time across its entire instruction sequence. It checks each operation's end against the next label and records the counts in `bytes-ok.txt` after detecting all 2,084 changes. This includes the change from a one-byte stack displacement at `rsp+120` to four bytes at `rsp+128`.
