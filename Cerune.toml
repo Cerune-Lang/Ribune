@@ -11,6 +11,10 @@ roots = ["src", "tests"]
 kind = "application"
 entry = "src/main.ceru"
 
+[targets.emitmain]
+kind = "application"
+entry = "src/emitmain.ceru"
+
 [targets.parser-test]
 kind = "test"
 entry = "tests/parser.ceru"

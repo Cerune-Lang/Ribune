@@ -186,6 +186,7 @@ jobs:
       - run: clang --target=${{ matrix.triple }} stage1/letters.o -o stage1/letters${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/dispatch-native.s -o stage1/dispatch${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/emitmain-native.s -o stage1/emitmain${{ matrix.suffix }}
+      - run: clang --target=${{ matrix.triple }} stage1/early-native.s -o stage1/early${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/joinstop-native.s -o stage1/joinstop${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/growth-native.s -o stage1/growth${{ matrix.suffix }}
       - run: clang --target=${{ matrix.triple }} stage1/stress-native.s -o stage1/stress${{ matrix.suffix }}

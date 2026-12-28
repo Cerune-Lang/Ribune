@@ -26,7 +26,7 @@ Cerune runs [Ribuné](src/main.ceru), which reads a [program that counts lights]
 
 ## Progress toward self-hosting
 
-Cerune currently builds the first generation of Ribuné (stage 1). Ribuné can already recompile seventeen functions and type definitions from seven of its own modules, including the [stack frame calculations](src/layout.ceru) used on function calls. Building the entire compiler with stage 1 is the next milestone.
+Cerune currently builds the first generation of Ribuné (stage 1). Ribuné can already recompile 21 functions and type definitions from eight of its own modules, including the [stack frame calculations](src/layout.ceru) used on function calls. Building the entire compiler with stage 1 is the next milestone.
 
 | Project | How it contributes |
 | --- | --- |
