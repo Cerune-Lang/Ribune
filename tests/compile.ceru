@@ -121,7 +121,7 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
         }
     }
     if name == "emitmain" && (!contains(native, " file=2 source=entry.ceru\n") ||
-        !contains(native, "  call rb_concat\n")) { return false; }
+        !contains(native, " file=3 source=runtime.ceru\n") || !contains(native, "  call rb_concat\n")) { return false; }
     if name == "letters" && contains(native, "rb_concat") { return false; }
     if name == "directive" && (!contains(native, " file=2 source=width.ceru\n") ||
         !contains(native, "  call rb_range\n") || !contains(native, "  movq %rdx, %rax\n")) { return false; }
@@ -492,12 +492,15 @@ fn byte_cases() -> bool {
 }
 
 fn concat_cases() -> bool {
-    // Feed the actual generator of both entry sequences back into Ribuné.
-    library: = source("src", "entry.ceru");
-    if library == "" { return false; }
-    fs::write_new("entry.ceru", library, 4095);
+    // Recompile the same entry and output routines that Ribuné uses to emit this program.
+    entry: = source("src", "entry.ceru");
+    output: = source("src", "runtime.ceru");
+    if entry == "" || output == "" { return false; }
+    fs::write_new("entry.ceru", entry, 4095);
+    fs::write_new("runtime.ceru", output, 4095);
     if !check("dispatch", source("examples", "dispatch.ceru"), "110", "") { return false; }
-    if !check("emitmain", "import \"entry.ceru\" as rt;\nprint(rt::start(false,\"40\",false));\nprint(rt::start(true,\"56\",true));\nprint(rt::finish(\"56\"));\n", "66", "") { return false; }
+    if !check("early", "fn main()->void{if gate(){return;}print(2);}fn gate()->bool{print(1);return true;}", "11", "") { return false; }
+    if !check("emitmain", source("src", "emitmain.ceru"), "216", "") { return false; }
     if !check("joinstop", "fn text(n:i64)->string{print(n);print(6/n);return \"A\";}print(concat(text(2),concat(text(0),text(3))));print(99);", "23", "") { return false; }
     if !check("growth", "mut text: = \"A\";\nfor (mut i: = 0; i < 26; i = i + 1) {\n    print(byte_len(text));\n    text = concat(text, text);\n}\n", "22", "") { return false; }
     // A local from the previous block can expire before the first field
