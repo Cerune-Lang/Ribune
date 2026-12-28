@@ -12,9 +12,9 @@
 | --- | --- |
 | [パーサーのテスト](../tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` で命令数・位置・エラーを4経路で照合 |
 | [実行先の登録](../tests/configure.ceru) | 生成と実行に必要なコマンド、作業場所、時間と出力量の上限を指定 |
-| [命令の比較](../tests/compile.ceru) | Cerune v0.11.0 と v0.12.0 から作った2つの Native 版 Ribuné と、v0.11.0 の HIR・MIR・SSA・VM に同じ入力を渡します。81本のアセンブリ全文、178例の拒否理由と位置、既存ファイルへの上書き拒否を確認します。 |
+| [命令の比較](../tests/compile.ceru) | Cerune v0.11.0 と v0.12.0 から作った2つの Native 版 Ribuné と、v0.11.0 の HIR・MIR・SSA・VM に同じ入力を渡します。82本のアセンブリ全文、178例の拒否理由と位置、既存ファイルへの上書き拒否を確認します。 |
 | Clang | Native 版 Ribuné が出力した命令を組み立ててリンク。今後の Cerune 製ツールと比較する基準 |
-| [実行の比較](../tests/execute.ceru) | 81本の実行ファイルを起動。Rust 版 Cerune の通常実行と期待値の両方に対し、出力・終了状態・停止理由・位置を照合 |
+| [実行の比較](../tests/execute.ceru) | 82本の実行ファイルを起動。Rust 版 Cerune の通常実行と期待値の両方に対し、出力・終了状態・停止理由・位置を照合 |
 
 CI は毎回新しいフォルダを使います。1回の起動で登録できる実行先は参照用の Cerune を含めて64件です。正常終了を確認した結果を `completed.txt` に保存し、停止を確認した結果と合わせて `verified.txt` を作ります。各段階で次のファイルができたことを確認してから先へ進みます。
 
@@ -122,7 +122,7 @@ Windows     40..46       15 + 5         54                145
 
 ## セルフホストに向けた検証
 
-[コンパイル試験](../tests/compile.ceru)では、Ribuné 自身の次の7ファイルを読み込みます。
+[コンパイル試験](../tests/compile.ceru)では、Ribuné 自身の次の8モジュールを読み込みます。
 
 | ソース | 再コンパイルする関数 |
 | --- | ---: |
@@ -132,7 +132,8 @@ Windows     40..46       15 + 5         54                145
 | [`layout.ceru`](../src/layout.ceru) | 3 |
 | [`lex.ceru`](../src/lex.ceru) | 3 |
 | [`operator.ceru`](../src/operator.ceru) | 2 |
+| [`runtime.ceru`](../src/runtime.ceru) | 4 |
 | [`width.ceru`](../src/width.ceru) | 3 |
 
-- 自身の7モジュールにある17関数、`Frame` 型、`Instruction` 型、`Effect` 型と命令を表す6つの `enum` を再コンパイルできます。機械語と Object の生成は [Sashimi](https://github.com/Cerune-Lang/Sashimi)、リンクは [Symnexa](https://github.com/Cerune-Lang/Symnexa) の Cerune 実装で担う計画です。現在、上の照合には両ライブラリの Cerune 版を使い、実行ファイルの組立てとリンクには Clang を使います。
+- 自身の8モジュールにある21関数、`Frame` 型、`Instruction` 型、`Effect` 型と命令を表す6つの `enum` を再コンパイルできます。機械語と Object の生成は [Sashimi](https://github.com/Cerune-Lang/Sashimi)、リンクは [Symnexa](https://github.com/Cerune-Lang/Symnexa) の Cerune 実装で担う計画です。現在、上の照合には両ライブラリの Cerune 版を使い、実行ファイルの組立てとリンクには Clang を使います。
 - [Ouroboros](https://github.com/Cerune-Lang/Cerune/issues/249) では世代管理、生成履歴、起動回数や時間の上限、比較経路の選択を扱います。

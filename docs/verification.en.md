@@ -12,9 +12,9 @@ Compile identical source through several routes and compare the instructions and
 | --- | --- |
 | [Parser tests](../tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` compares instruction counts, spans and errors on four routes. |
 | [Registration](../tests/configure.ceru) | Lists executables, working directories, timeouts and output limits for each phase. |
-| [Instruction comparison](../tests/compile.ceru) | Run two Native builds of Ribuné and the v0.11.0 HIR, MIR, SSA and VM executors. Compare all assembly for 81 programs and diagnostics for 178 rejected inputs. Check that both builds refuse to overwrite an existing file. |
+| [Instruction comparison](../tests/compile.ceru) | Run two Native builds of Ribuné and the v0.11.0 HIR, MIR, SSA and VM executors. Compare all assembly for 82 programs and diagnostics for 178 rejected inputs. Check that both builds refuse to overwrite an existing file. |
 | Clang | Assembles and links the output of the native Ribuné compiler. It provides an independent reference for future Cerune tools. |
-| [Execution comparison](../tests/execute.ceru) | Runs 81 executables and compares output, exit status, failure reason and position with both the Rust compiler's default executor and expected results. |
+| [Execution comparison](../tests/execute.ceru) | Runs 82 executables and compares output, exit status, failure reason and position with both the Rust compiler's default executor and expected results. |
 
 CI starts in a fresh directory. Each run can register up to 64 executables including the reference compiler. The first run saves successful exits in `completed.txt`. The second adds expected stops and writes the combined `verified.txt`.
 
@@ -122,7 +122,7 @@ Cerune v0.12.0 runs the checker. It uses `std:bytes::read_le` to read three four
 
 ## Progress toward self-hosting
 
-The [compilation tests](../tests/compile.ceru) read seven of Ribuné’s own source files.
+The [compilation tests](../tests/compile.ceru) read eight of Ribuné’s own modules.
 
 | Source | Functions recompiled |
 | --- | ---: |
@@ -132,7 +132,8 @@ The [compilation tests](../tests/compile.ceru) read seven of Ribuné’s own sou
 | [`layout.ceru`](../src/layout.ceru) | 3 |
 | [`lex.ceru`](../src/lex.ceru) | 3 |
 | [`operator.ceru`](../src/operator.ceru) | 2 |
+| [`runtime.ceru`](../src/runtime.ceru) | 4 |
 | [`width.ceru`](../src/width.ceru) | 3 |
 
-- Ribuné can recompile seventeen functions, `Frame`, `Instruction`, `Effect` and the six instruction enums from seven of its own modules. The plan is to implement machine code and object generation in [Sashimi](https://github.com/Cerune-Lang/Sashimi) and linking in [Symnexa](https://github.com/Cerune-Lang/Symnexa) using Cerune. The check above uses both Cerune libraries. Clang still assembles and links the executable.
+- Ribuné can recompile 21 functions, `Frame`, `Instruction`, `Effect` and the six instruction enums from eight of its own modules. The plan is to implement machine code and object generation in [Sashimi](https://github.com/Cerune-Lang/Sashimi) and linking in [Symnexa](https://github.com/Cerune-Lang/Symnexa) using Cerune. The check above uses both Cerune libraries. Clang still assembles and links the executable.
 - [Ouroboros](https://github.com/Cerune-Lang/Cerune/issues/249) will manage generations, provenance, launch and time limits, and route selection.
