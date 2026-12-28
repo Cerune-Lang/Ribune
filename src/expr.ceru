@@ -390,9 +390,9 @@ fn prefix(text: string, start: i64, item: Expr, operator: i64) -> Expr {
 }
 
 fn text_value(text: string, start: i64, scratch: i64) -> Expr {
-    quoted: = literal::read(text, start, false);
+    quoted: = literal::scan(text, start);
     if quoted.error != "" { return fail(quoted.error, quoted.at); }
-    load: = op(ir::Action::Text { quote: start }, start, quoted.at);
+    load: = op(ir::Action::Text { quote: start, end: quoted.at }, start, quoted.at);
     return Expr { wide_at: -1, code: array_repeat::<ir::Instruction>(load, 1), at: quoted.at, slots: scratch,
         plain: false, kind: m::TEXT, first: scratch, input: ir::Operand::Literal { value: 0 }, error: "" };
 }

@@ -223,7 +223,7 @@ fn operation_end(op: ir::Instruction, borrow code: [u8], at: i64, target: i64, f
             if at != target || failure != 0 { return -1; }
             return at;
         },
-        ir::Action::Text { quote: _ } => { return -1; },
+        ir::Action::Text { quote: _, end: _ } => { return -1; },
         ir::Action::ByteLen {} => { return -1; },
         ir::Action::RepeatBytes { slot: _ } => { return -1; },
         ir::Action::CopyBytes { live: _ } => { return -1; },

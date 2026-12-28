@@ -10,7 +10,7 @@ pub fn inspect(text: string) -> Issue {
     mut pos: = 0;
     while pos < byte_len(text) {
         if text[pos] == 34u8 {
-            quoted: = literal::read(text, pos, false);
+            quoted: = literal::scan(text, pos);
             if quoted.error != "" { return Issue { at: quoted.at, error: quoted.error }; }
             pos = quoted.at;
             continue;
@@ -59,7 +59,7 @@ pub fn scan(text: string, from: i64, body: bool) -> i64 {
     while pos < byte_len(text) {
         c: = lex::peek(text, pos);
         if c == 34 {
-            quoted: = literal::read(text, pos, false);
+            quoted: = literal::scan(text, pos);
             if quoted.error != "" { return byte_len(text); }
             pos = lex::skip(text, quoted.at);
             continue;

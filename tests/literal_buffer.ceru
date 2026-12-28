@@ -1,0 +1,12 @@
+import "../src/literal.ceru" as literal;
+
+// The caller limits array storage to 1 KiB. The 8 KiB comment is out of range.
+fn main() -> void {
+    mut tail: = " ";
+    for (mut i: = 0; i < 13; i = i + 1) { tail = concat(tail, tail); }
+    text: = concat("\"港\" //", tail);
+    token: = literal::scan(text, 0);
+    if token.error == "" && token.at == 5 {
+        print(literal::decode(text, 0, token.at));
+    }
+}
