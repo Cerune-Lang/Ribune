@@ -296,8 +296,8 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
             ir::Action::Mark { label: role, site: site } => {
                 text = concat(text, concat(concat(destination(role, site), suffix), ":\n"));
             },
-            ir::Action::Text { quote: quote } => {
-                value: = literal::read(body.text, quote, true).value;
+            ir::Action::Text { quote: quote, end: end } => {
+                value: = literal::decode(body.text, quote, end);
                 text = concat(text, concat("  leaq .Ltext", concat(label, "(%rip), %rax\n")));
                 if managed { text = concat(text, "  xorl %r8d, %r8d\n"); }
                 data = concat(data, text_data(value, label));

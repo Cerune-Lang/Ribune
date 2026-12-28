@@ -155,7 +155,7 @@ address → [length 7 in eight bytes] [E6 B8 AF  00  41  0D  0A] [0A]
                                         港      NUL  A   CR  LF   print newline
 ```
 
-The [literal reader](src/literal.ceru) keeps `/*` and `}` inside quotes as text. Each `Text` instruction records the opening quote. The emitter decodes the literal from the original bytes kept in memory. Ribuné emits numeric bytes into `.rdata` on Windows and `.rodata` on Linux. Both `==` and `!=` compare lengths and all content bytes. `print` includes one extra LF.
+The [literal reader](src/literal.ceru) keeps `/*` and `}` inside quotes as text. Each `Text` instruction records the byte offsets of the opening quote and the byte just after the closing quote. The emitter sizes its decoding buffer from the bytes inside those quotes. In `("港" /* note */)`, the instruction still identifies the full expression, while the buffer holds just the three bytes of `港`. Ribuné emits numeric bytes into `.rdata` on Windows and `.rodata` on Linux. Both `==` and `!=` compare lengths and all content bytes. `print` includes one extra LF.
 
 [Two functions in Ribuné](src/operator.ceru) use these strings to parse operators. The test recompiles their actual source and runs the result. `spelling(60, 61)` returns `"<="` and `precedence` maps it to `4`.
 

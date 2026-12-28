@@ -66,7 +66,7 @@ fn probe(file: string, native: string, borrow code: [ir::Instruction]) -> void {
             ir::Action::Jump { test: branch, label: role, site: site } => { target = x64::destination(role, site); },
             ir::Action::Mark { label: role, site: site } => { target = x64::destination(role, site); },
             ir::Action::Compare { relation: relation, input: input } => {},
-            ir::Action::Text { quote: _ } => {},
+            ir::Action::Text { quote: _, end: _ } => {},
             ir::Action::ByteLen {} => { return; },
             ir::Action::RepeatBytes { slot: _ } => { return; },
             ir::Action::CopyBytes { live: _ } => { return; },
@@ -518,6 +518,21 @@ fn concat_cases() -> bool {
 }
 
 fn string_cases() -> bool {
+    budget: = test::run("reference", array_copy(["run", "tests/literal_buffer.ceru", "--array-heap-limit", "1024"]));
+    if budget.exit != 0 || budget.err != "" || budget.out != "港\n" {
+        print("string literal buffer");
+        return false;
+    }
+
+    // Parentheses and a comment widen the expression span, including for an empty string.
+    literals: = "print((\"\" /* note */));print(((\"港\\0\\\"A\")));";
+    assembly: = x64::emit(frontend::parse(literals), test::arg(0) == "x86_64-pc-windows-msvc");
+    if !contains(assembly, "  .quad 0\n  .byte 10\n") ||
+        !contains(assembly, "  .quad 6\n  .byte 230,184,175,0,34,65,10\n") {
+        print("string literal span");
+        return false;
+    }
+
     // Use the exact module that chooses the operators in this compiler.
     library: = source("src", "operator.ceru");
     if library == "" { return false; }
