@@ -329,23 +329,38 @@ fn matches_text(borrow data: [u8], pos: i64, value: string) -> bool {
 
 // Validate the exact byte access in i64(text[index]). The two short local
 // jumps skip the payload read or the -1 sentinel. The final jump can be near.
-fn access(borrow code: [u8], start: i64, end: i64, error: i64) -> bool {
-    load: = isa::Instruction::Load64 { base: 4u8, displacement: 32, dst: 10u8 };
-    at: = instruction(borrow code, start, load);
-    if at < 0 || at + 28 > end { return false; }
-    // cmp rax,[r10] / jae missing / movzx rax,[r10+rax+8] / jmp read
-    // missing: mov rax,-1 / read: cmp rax,255
-    if code[at] != 73 || code[at + 1] != 59 || code[at + 2] != 2 { return false; }
-    if after_jump(borrow code, at + 3, isa::Condition::AboveEqual {}, at + 13) != at + 5 { return false; }
-    for (i: i64, byte: u8 in [73u8,15u8,182u8,68u8,2u8,8u8]) {
-        if code[at + 5 + i] != byte { return false; }
+fn access(borrow code: [u8], borrow rows: [u8]) -> bool {
+    start: = offset(borrow rows, 0);
+    convert: = offset(borrow rows, ROW);
+    error: = offset(borrow rows, ROW + 4);
+    widen: = offset(borrow rows, 2 * ROW);
+    end: = offset(borrow rows, 3 * ROW);
+    if start < 0 || start >= convert || convert >= widen || widen >= end ||
+        end > error || error >= array_len(code) { return false; }
+    // Only ToByte has a branch target. The other target and failure fields are zero.
+    for (field: i64 in [4, 8, ROW + 8, 2 * ROW + 4, 2 * ROW + 8]) {
+        if offset(borrow rows, field) != 0 { return false; }
     }
-    if transfer_end(borrow code, at + 11, at + 20, Transfer::Jump {}) != at + 13 { return false; }
-    for (i: i64, byte: u8 in [72u8,199u8,192u8,255u8,255u8,255u8,255u8,72u8,61u8,255u8,0u8,0u8,0u8]) {
-        if code[at + 13 + i] != byte { return false; }
-    }
-    next: = after_jump(borrow code, at + 26, isa::Condition::Above {}, error);
-    return instruction(borrow code, next, isa::Instruction::Movzx8To64 { src: 0u8, dst: 0u8 }) == end;
+
+    short_jump: = 2;
+    cmp: = instruction(borrow code, start, load(ir::Operand::Local { slot: 0 }, 10u8));
+    bounds: = instruction(borrow code, cmp, isa::Instruction::CmpLoad64 {
+        base: 10u8, displacement: 0, dst: 0u8
+    });
+    if bounds < 0 { return false; }
+    payload: = bounds + short_jump;
+    skip: = instruction(borrow code, payload, isa::Instruction::MovzxIndexed8To64 {
+        base: 10u8, index: 0u8, displacement: 8, dst: 0u8
+    });
+    if skip < 0 { return false; }
+    missing: = skip + short_jump;
+    if after_jump(borrow code, bounds, isa::Condition::AboveEqual {}, missing) != payload { return false; }
+    read: = instruction(borrow code, missing, isa::Instruction::MovImm32To64 { value: -1, dst: 0u8 });
+    if read != convert || transfer_end(borrow code, skip, read, Transfer::Jump {}) != missing { return false; }
+    range: = instruction(borrow code, read, isa::Instruction::CmpRaxImm32 { value: 255 });
+    next: = after_jump(borrow code, range, isa::Condition::Above {}, error);
+    return next == widen &&
+        instruction(borrow code, next, isa::Instruction::Movzx8To64 { src: 0u8, dst: 0u8 }) == end;
 }
 
 fn verify_access() -> i64 {
@@ -354,7 +369,7 @@ fn verify_access() -> i64 {
     program: = frontend::parse(fs::read_text("byteat.ceru", 16384));
     ops: = program.entry.code;
     table: = array_len(data) - ROW * array_len(ops);
-    if table <= 0 { return 0; }
+    if program.error != "" || table <= 0 { return 0; }
     mut row: = -1;
     for (mut i: = 0; i + 3 < array_len(ops); i = i + 1) {
         let ir::Action::ByteAt { slot: slot } = ops[i].action else { continue; };
@@ -367,15 +382,19 @@ fn verify_access() -> i64 {
         break;
     }
     if row < 0 { return 0; }
-    // First instruction, first instruction after widening, conversion failure.
+    // Three rows plus the byte offset immediately following the widening.
+    limit: = row + 3 * ROW + 4;
+    if !access(borrow data[0..table], borrow data[row..limit]) { return 0; }
     start: = offset(borrow data, row);
     end: = offset(borrow data, row + 3 * ROW);
-    error: = offset(borrow data, row + ROW + 4);
-    if start < 0 || start >= end || end > table || error < 0 || error >= table ||
-        !access(borrow data[0..table], start, end, error) { return 0; }
     for (mut i: = start; i < end; i = i + 1) {
         data[i] = data[i] ^ 1;
-        if access(borrow data[0..table], start, end, error) { return 0; }
+        if access(borrow data[0..table], borrow data[row..limit]) { return 0; }
+        data[i] = data[i] ^ 1;
+    }
+    for (mut i: = row; i < limit; i = i + 1) {
+        data[i] = data[i] ^ 1;
+        if access(borrow data[0..table], borrow data[row..limit]) { return 0; }
         data[i] = data[i] ^ 1;
     }
     return end - start;
@@ -406,7 +425,8 @@ fn verify_letters() -> bool {
     access_changes: = verify_access();
     if access_changes == 0 { return false; }
     report = concat(report, concat("mutations ", concat(x64::decimal(changes), "\n")));
-    fs::write_new("text-ok.txt", concat(report, concat("access ", concat(x64::decimal(access_changes), "\n"))), 512);
+    report = concat(report, concat("access ", concat(x64::decimal(access_changes), "\n")));
+    fs::write_new("text-ok.txt", concat(report, concat("access-table ", concat(x64::decimal(3 * ROW + 4), "\n"))), 512);
     return true;
 }
 
