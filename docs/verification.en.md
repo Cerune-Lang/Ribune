@@ -12,7 +12,7 @@ Compile identical source through several routes and compare the instructions and
 | --- | --- |
 | [Parser tests](../tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` compares instruction counts, spans and errors on four routes. |
 | [Registration](../tests/configure.ceru) | Lists executables, working directories, timeouts and output limits for each phase. |
-| [Instruction comparison](../tests/compile.ceru) | Run two Native builds of Ribuné and the v0.11.0 HIR, MIR, SSA and VM executors. Compare all assembly for 82 programs and diagnostics for 178 rejected inputs. Check that both builds refuse to overwrite an existing file. |
+| [Instruction comparison](../tests/compile.ceru) | Run two Native builds of Ribuné and the v0.11.0 HIR, MIR, SSA and VM executors. Compare all assembly for 83 programs and diagnostics for 179 rejected inputs. Check that both builds refuse to overwrite an existing file. |
 | Clang | Assembles and links the output of the native Ribuné compiler. It provides an independent reference for future Cerune tools. |
 | [Execution comparison](../tests/execute.ceru) | Runs 82 executables and compares output, exit status, failure reason and position with both the Rust compiler's default executor and expected results. |
 
@@ -30,6 +30,21 @@ The input tests also feed nested type constructors and `match` expressions direc
 The guard in `E::A{} if … => true` can itself contain a `match`. The test generates 244 instructions at 15 levels. At 24 levels it exceeds the 256-instruction limit at byte 796. At 25 levels it reaches the expression depth limit first, while parsing the inner guard at byte 463.
 
 Check the reason for stopping too. The [input test](../tests/compile.ceru) builds a 967-byte expression with 24 levels. Windows exit code `0xc00000fd` means the stage 1 process exhausted its stack before Ribuné could report the offending byte. The [expression parser](../src/expr.ceru) handles calls and constructors first. Only a name lookup calls `reference`, so the temporaries for that lookup occupy a frame only when needed.
+
+### Check function order and measure parsing time
+
+As each file is indexed, the [parser](../src/parser.ceru) reserves space for its function headers up to a total of 128. It then reserves one body per registered function. Both arrays use `array_try_push` so adding a function can reuse the space holding earlier entries.
+
+The `headers` test fills the 256 instructions with 126 local functions and two in `tail.ceru`. It checks the source positions of the last two names in the assembly. Adding one local function makes the `pub` after `/*港*/` in `tail.ceru` the start of declaration 129. Every route must report `instruction-limit byte=29 source=tail.ceru`. These two tests compare compilation results. The execution suite runs the same 82 programs.
+
+Use Cerune v0.12.0 for its `std:time` module. [Measure parsing time](../tests/parse_time.ceru) with one warmup and five timed calls to `parser::parse` per input. The first command measures elapsed time. The second replays 40 clock readings to check the order of the samples.
+
+```sh
+cerune run-vm tests/parse_time.ceru --file-root src
+cerune run-vm tests/parse_time.ceru --file-root src --clock-samples-ns "0,1,1,3,3,6,6,10,10,15,15,21,21,28,28,36,36,45,45,55,55,66,66,78,78,91,91,105,105,120,120,136,136,153,153,171,171,190,190,210"
+```
+
+The first line of each pair gives the function count, input bytes and instruction count. The second gives five durations in nanoseconds. With the fixed clock the durations run from 1 through 20 in order. The eight functions come from Ribuné itself. The 32- and 64-function inputs add short functions. The 128-function input uses only functions that return their sole argument. Input preparation and result checks take place outside the timed calls.
 
 ### Check the source and executable for stage 1
 

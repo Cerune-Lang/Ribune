@@ -1,0 +1,57 @@
+import "../src/parser.ceru" as parser;
+import "../src/width.ceru" as width;
+import "std:fs" as fs;
+import "std:option" as opt;
+import "std:string" as str;
+import "std:time" as time;
+
+// Seven functions from three files, then decimal_width through its closing brace.
+fn eight_functions() -> string {
+    source: = fs::read_text("width.ceru", 4096);
+    end: = "\n}\n\n";
+    opt::Option::<i64>::Some { value: pos } = str::find(source, end) else { return ""; };
+    opt::Option::<string>::Some { value: first } = str::slice(source, 0, pos + byte_len(end)) else { return ""; };
+    head: = concat(fs::read_text("ascii.ceru", 4096), fs::read_text("layout.ceru", 4096));
+    return concat(head, concat(fs::read_text("entry.ceru", 4096), first));
+}
+
+// 32 and 64 extend the same eight functions. 128 short functions fill all 256 instructions.
+fn input(base: string, n: i64) -> string {
+    mut text: = base;
+    mut start: = 8;
+    if n == 128 { text = ""; start = 0; }
+    for (mut i: = start; i < n; i = i + 1) {
+        mut id: = str::from_utf8(width::decimal_digits(i));
+        if i < 10 { id = concat("0", id); }
+        if n == 128 && i < 100 { id = concat("0", id); }
+        text = concat(text, concat("fn f", concat(id, "(x:i64)->i64 { return x; }\n")));
+    }
+    return text;
+}
+
+fn main() -> void {
+    base: = eight_functions();
+    for (n: i64 in [8, 32, 64, 128]) {
+        text: = input(base, n);
+        mut count: = 127 + 2 * (n - 8);
+        if n == 128 { count = 256; }
+        if parser::parse(text).count != count { print("warmup mismatch"); return; }
+        mut samples: [u64; 5] = [0, 0, 0, 0, 0];
+        for (mut i: = 0; i < 5; i = i + 1) {
+            start: = time::monotonic_ns();
+            parsed: = parser::parse(text);
+            elapsed: = time::monotonic_ns() - start;
+            if parsed.error != "" || parsed.at != byte_len(text) || parsed.count != count ||
+                array_len(parsed.headers) != n || array_len(parsed.functions) != n ||
+                (n == 128 && (parsed.headers[0].name != "f000" || parsed.headers[127].name != "f127")) ||
+                (n != 128 && (parsed.headers[0].name != "digit" || parsed.headers[7].name != "decimal_width")) ||
+                (n == 32 && parsed.headers[31].name != "f31") || (n == 64 && parsed.headers[63].name != "f63") {
+                print("parse mismatch");
+                return;
+            }
+            samples[i] = elapsed;
+        }
+        print([n, byte_len(text), count]);
+        print(samples);
+    }
+}
