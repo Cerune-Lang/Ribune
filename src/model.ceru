@@ -32,6 +32,24 @@ pub fn words(borrow types: [Definition], kind: i64) -> i64 {
 
 pub type Binding { name: string, mutable: bool, start: i64, slot: i64, kind: i64 }
 
+// A constant supplies an immediate operand at each use. Only local bindings need a frame slot.
+pub type Constant {
+    source: i64, exposed: bool, name: string, name_at: i64,
+    start: i64, end: i64, kind: i64, input: ir::Operand
+}
+
+pub fn no_constants() -> [Constant] {
+    return array_repeat::<Constant>(Constant { source: 0, exposed: false, name: "", name_at: 0,
+        start: 0, end: 0, kind: INT, input: ir::Operand::Literal { value: 0 } }, 0);
+}
+
+pub fn constant_id(borrow constants: [Constant], source: i64, name: string) -> i64 {
+    for (i: i64, item: Constant in borrow constants) {
+        if item.source == source && item.name == name { return i; }
+    }
+    return -1;
+}
+
 pub type Import { owner: i64, target: i64, alias: string, exposed: bool, at: i64 }
 
 pub type Header {

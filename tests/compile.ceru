@@ -232,6 +232,9 @@ fn module_cases() -> bool {
         fs::write_new(name, library, 4095);
     }
     if !check("station", source("examples", "station.ceru"), "40", "") { return false; }
+    private_read: = "import \"tide.ceru\" as t;print(t::";
+    hidden: = frontend::parse_file("private_read.ceru", concat(private_read, "SCALE);"));
+    if hidden.error != "private-constant" || hidden.at != byte_len(private_read) { return false; }
     // The same branch in two files must produce distinct assembly labels.
     fs::write_new("same1.ceru", "pub fn tick(n:i64)->i64{if n>0{return 6;}return 0;}", 256);
     fs::write_new("same2.ceru", "pub fn tick(n:i64)->i64{if n>0{return 9;}return 0;}", 256);

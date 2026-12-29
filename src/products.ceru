@@ -71,8 +71,8 @@ pub fn read(text: string, pos: i64, source: i64, borrow imports: [m::Import],
     return Reference { ..found, at: lex::skip(text, found.at) };
 }
 
-fn builtin(name: string) -> bool {
-    for (word: string in ["infer", "string", "bool", "i8", "i16", "i32", "i64",
+pub fn builtin(name: string) -> bool {
+    for (word: string in ["string", "bool", "i8", "i16", "i32", "i64",
             "u8", "u16", "u32", "u64", "f32", "f64"]) {
         if name == word { return true; }
     }
@@ -167,7 +167,7 @@ pub fn index(borrow files: [modules::File], borrow imports: [m::Import]) -> Inde
             at: = lex::skip(text, pos + 4);
             name: = tokens::word(text, at);
             if !tokens::identifier(name) { return fail("expected-name", origin, at); }
-            if builtin(name) { return fail("reserved-type", origin, at); }
+            if name == "infer" || builtin(name) { return fail("reserved-type", origin, at); }
             if m::import_id(borrow imports, source, name) >= 0 { return fail("alias-conflict", origin, at); }
             if m::type_id(borrow types, source, name) >= 0 { return fail("duplicate-type", origin, at); }
             open: = lex::skip(text, at + byte_len(name));

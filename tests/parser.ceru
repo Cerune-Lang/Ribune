@@ -18,6 +18,39 @@ fn byte_comparisons() -> bool {
         mixed.error == "arm-type" && mixed.at == 60 && wide.error == "literal-out-of-range" && wide.at == 48;
 }
 
+fn rejects_constant(before: string, rest: string, reason: string) -> bool {
+    result: = parser::parse(concat(before, rest));
+    return result.error == reason && result.at == byte_len(before) && result.count == 0;
+}
+
+fn scalar_constants() -> bool {
+    declarations: = "const LOW:i64=-9223372036854775808;const HIGH:u8=255;pub const ON:bool=true;";
+    if parser::parse(declarations).error != "" { return false; }
+    // A named value produces the same code as the literal at the read site.
+    use: = concat(declarations, "print(LOW);");
+    read: = parser::parse(use);
+    if read.error != "" || read.count != 2 || array_len(read.entry.bindings) != 0 ||
+        read.entry.code[0].start != byte_len(declarations) + 6 { return false; }
+    if parser::parse(concat("fn limit()->u8{return HIGH;}if ON{print(limit());}", declarations)).error != "" { return false; }
+    if parser::parse("const N:u8=4u8;const OK:bool=false;print(!OK && N+1==5);").error != "" { return false; }
+    if parser::parse("const N:i64=1;fn main()->void{print(N);}").error != "" { return false; }
+    if !rejects_constant("const ", "array_capacity:i64=2;", "constant-conflict") { return false; }
+    if !rejects_constant("const N:u8=", "256;", "literal-out-of-range") { return false; }
+    if !rejects_constant("const N:u8=", "-1;", "constant-type") { return false; }
+    if !rejects_constant("const N:i64=", "9223372036854775808;", "literal-out-of-range") { return false; }
+    if !rejects_constant("const N:bool=", "1;", "constant-type") { return false; }
+    if !rejects_constant("const N:i64=", "4u8;", "constant-type") { return false; }
+    if !rejects_constant("const N:", "string=\"foo\";", "expected-constant-type") { return false; }
+    if !rejects_constant("const N:i64=", "other;", "expected-constant-literal") { return false; }
+    if !rejects_constant("const N:i64=1;const ", "N:u8=2;", "duplicate-constant") { return false; }
+    if !rejects_constant("fn f(", "N:i64)->i64{return N;}const N:i64=3;", "constant-conflict") { return false; }
+    if !rejects_constant("const ", "N:i64=1;fn N()->i64{return 2;}", "constant-conflict") { return false; }
+    if !rejects_constant("const N:i64=1;", "N:=2;", "constant-conflict") { return false; }
+    pattern: = "const N:i64=2;enum E{A{x:i64}} v:=E::A{x:1};match v{E::A{x:";
+    if !rejects_constant(pattern, "N}=>{print(N);},}", "constant-conflict") { return false; }
+    return rejects_constant("const N:i64=2;", "N=3;", "immutable-constant");
+}
+
 fn main() -> void {
     print(byte_comparisons());
     print(parser::parse("array_repeat:=7;print(array_repeat);").error == "");
@@ -141,4 +174,5 @@ fn main() -> void {
     mut deep_comment: = "/**/";
     for (mut i: = 0; i < 64; i = i + 1) { deep_comment = concat("/*", concat(deep_comment, "*/")); }
     print(parser::parse(concat(deep_comment, "print(1);")).count == 2);
+    print(scalar_constants());
 }

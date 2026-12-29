@@ -31,7 +31,7 @@ pub fn fail(reason: string, at: i64) -> Arm {
 
 // Each binding reads the captured payload directly. The original variable
 // may be reassigned in the body without changing any of these slots.
-pub fn read(text: string, start: i64, state: State, borrow bindings: [m::Binding],
+pub fn read(text: string, start: i64, state: State, borrow bindings: [m::Binding], borrow constants: [m::Constant],
         source: i64, borrow imports: [m::Import], borrow types: [m::Definition]) -> Arm {
     path: = modules::resolve(text, start, source, borrow imports, borrow types);
     choice: = products::choice(text, start, path, source, borrow types);
@@ -56,6 +56,7 @@ pub fn read(text: string, start: i64, state: State, borrow bindings: [m::Binding
         if !tokens::identifier(name) { return fail("expected-name", pos); }
         if name != "_" {
             if m::lookup(borrow names, name) >= array_len(bindings) { return fail("duplicate-binding", pos); }
+            if m::constant_id(borrow constants, source, name) >= 0 { return fail("constant-conflict", pos); }
             if m::import_id(borrow imports, source, name) >= 0 { return fail("alias-conflict", pos); }
             f: = fields[id];
             names = array_append(names, m::Binding { name: name, mutable: false, start: pos,

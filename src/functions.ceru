@@ -1,4 +1,5 @@
 import "ir.ceru" as ir;
+import "expr.ceru" as expr;
 import "products.ceru" as products;
 import "lex.ceru" as lex;
 import "tokens.ceru" as tokens;
@@ -6,7 +7,7 @@ import "model.ceru" as m;
 
 // A top-level region spans the file after imports. A function region ends at its closing brace.
 pub type Region { start: i64, end: i64, top_level: bool }
-pub type Index { headers: [m::Header], entry: Region, error: string, at: i64 }
+pub type Index { headers: [m::Header], constants: [m::Constant], entry: Region, error: string, at: i64 }
 
 pub fn empty() -> [m::Header] {
     h: = m::Header { source: 0, exposed: false, name: "", name_at: 0, parameters: m::no_bindings(), argument_words: 0, result: m::INT, start: 0, body: 0, end: 0 };
@@ -14,13 +15,24 @@ pub fn empty() -> [m::Header] {
 }
 
 fn fail(reason: string, at: i64) -> Index {
-    return Index { headers: empty(), entry: Region { start: 0, end: 0, top_level: true }, error: reason, at: at };
+    return Index { headers: empty(), constants: m::no_constants(), entry: Region { start: 0, end: 0, top_level: true }, error: reason, at: at };
 }
 
-// Collect signatures first so calls may precede the definition.
+// Cerune reserves these names even when a program never calls the builtin.
+fn reserved_constant(name: string) -> bool {
+    if products::builtin(name) { return true; }
+    for (word: string in ["byte_len", "concat", "array_capacity", "array_len", "array_copy",
+            "array_copy_range", "array_append", "array_try_push", "array_reserve", "array_repeat"]) {
+        if name == word { return true; }
+    }
+    return false;
+}
+
+// Gather signatures and constants before checking uses in any function body.
 pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import],
         borrow types: [m::Definition]) -> Index {
     mut headers: = empty();
+    mut constants: = m::no_constants();
     mut entry: = Region { start: from, end: byte_len(text), top_level: true };
     mut first_statement: = -1;
     mut pos: = from;
@@ -32,7 +44,37 @@ pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import],
             pos = lex::skip(text, pos + 3);
             keyword = tokens::word(text, pos);
             if keyword == "import" { return fail("late-import", pos); }
-            if keyword != "fn" && keyword != "type" && keyword != "enum" { return fail("expected-function", pos); }
+            if keyword != "fn" && keyword != "type" && keyword != "enum" && keyword != "const" { return fail("expected-function", pos); }
+        }
+        if keyword == "const" {
+            name_at: = lex::skip(text, pos + 5);
+            name: = tokens::word(text, name_at);
+            if !tokens::identifier(name) { return fail("expected-name", name_at); }
+            if m::constant_id(borrow constants, source, name) >= 0 { return fail("duplicate-constant", name_at); }
+            if m::import_id(borrow imports, source, name) >= 0 { return fail("alias-conflict", name_at); }
+            if reserved_constant(name) || m::type_id(borrow types, source, name) >= 0 {
+                return fail("constant-conflict", name_at);
+            }
+            pos = lex::skip(text, name_at + byte_len(name));
+            if lex::peek(text, pos) != 58 { return fail("expected-colon", pos); }
+            pos = lex::skip(text, pos + 1);
+            ty: = tokens::word(text, pos);
+            mut kind: = m::INT;
+            if ty == "u8" { kind = m::BYTE; }
+            else if ty == "bool" { kind = m::BOOL; }
+            else if ty != "i64" { return fail("expected-constant-type", pos); }
+            pos = lex::skip(text, pos + byte_len(ty));
+            if lex::peek(text, pos) != 61 { return fail("expected-equals", pos); }
+            pos = lex::skip(text, pos + 1);
+            value: = expr::constant_literal(text, pos, kind);
+            if value.error != "" { return fail(value.error, value.at); }
+            if value.kind != kind { return fail("constant-type", pos); }
+            pos = lex::skip(text, value.at);
+            if lex::peek(text, pos) != 59 { return fail("expected-semicolon", pos); }
+            constants = array_append(constants, m::Constant { source: source, exposed: exposed,
+                name: name, name_at: name_at, start: start, end: pos, kind: kind, input: value.input });
+            pos = lex::skip(text, pos + 1);
+            continue;
         }
         if keyword != "fn" {
             if keyword == "import" { return fail("late-import", pos); }
@@ -114,7 +156,21 @@ pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import],
         pos = lex::skip(text, end + 1);
     }
     if !entry.top_level && first_statement >= 0 { return fail("mixed-main", first_statement); }
-    return Index { headers: headers, entry: entry, error: "", at: pos };
+    // A declaration can follow a function that uses its name.
+    for (item: m::Constant in borrow constants) {
+        if (item.name == "main" && !entry.top_level) ||
+            m::function_id(borrow headers, source, item.name) >= 0 {
+            return fail("constant-conflict", item.name_at);
+        }
+    }
+    for (header: m::Header in borrow headers) {
+        for (parameter: m::Binding in borrow header.parameters) {
+            if m::constant_id(borrow constants, source, parameter.name) >= 0 {
+                return fail("constant-conflict", parameter.start);
+            }
+        }
+    }
+    return Index { headers: headers, constants: constants, entry: entry, error: "", at: pos };
 }
 
 // Until calls have a depth guard, reject even conditional cycles. Inspect

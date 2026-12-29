@@ -32,7 +32,7 @@ fn enclosing_loop(borrow blocks: [Block], depth: i64) -> i64 {
 }
 
 fn body(text: string, region: functions::Region, source: i64, borrow imports: [m::Import],
-        borrow headers: [m::Header], borrow types: [m::Definition], id: i64, remaining: i64) -> Parsed {
+        borrow headers: [m::Header], borrow constants: [m::Constant], borrow types: [m::Definition], id: i64, remaining: i64) -> Parsed {
     mut code: = m::no_code();
     array_reserve(code, remaining);
     mut names: = m::no_bindings();
@@ -48,6 +48,7 @@ fn body(text: string, region: functions::Region, source: i64, borrow imports: [m
     // out of scope. Restoring names cannot change a previous slot number.
     mut declared: = names;
     mut slots: = free;
+    mut constant: = 0;
     mut product: = 0;
     mut cursor: = 0;
     mut returning: = false;
@@ -58,6 +59,12 @@ fn body(text: string, region: functions::Region, source: i64, borrow imports: [m
     mut close_chain: = false;
     while pos < end || depth > 0 {
         if pos >= end && !close_chain { return fail("expected-close-brace", pos); }
+        if depth == 0 && region.top_level && constant < array_len(constants) &&
+            constants[constant].source == 0 && constants[constant].start == pos {
+            pos = lex::skip(text, constants[constant].end + 1);
+            constant = constant + 1;
+            continue;
+        }
         if depth == 0 && region.top_level && product < array_len(types) &&
             types[product].source == 0 && types[product].start == pos {
             pos = lex::skip(text, types[product].end + 1);
@@ -85,7 +92,7 @@ fn body(text: string, region: functions::Region, source: i64, borrow imports: [m
                 pos = lex::skip(text, pos + 1);
                 continue;
             }
-            branch: = expr::arm(text, pos, block.selection, borrow names, borrow headers, source,
+            branch: = expr::arm(text, pos, block.selection, borrow names, borrow headers, borrow constants, source,
                 borrow imports, borrow types, free, 0);
             if branch.error != "" { return fail(branch.error, branch.at); }
             if lex::peek(text, branch.at) != 123 { return fail("expected-block", branch.at); }
@@ -189,7 +196,7 @@ fn body(text: string, region: functions::Region, source: i64, borrow imports: [m
         }
         if keyword == "match" {
             if depth == 24 { return fail("block-depth", pos); }
-            selected: = expr::subject(text, pos, borrow names, borrow headers, source, borrow imports,
+            selected: = expr::subject(text, pos, borrow names, borrow headers, borrow constants, source, borrow imports,
                 borrow types, free, 0);
             if selected.error != "" { return fail(selected.error, selected.at); }
             for (inst: ir::Instruction in borrow selected.code) {
@@ -228,7 +235,7 @@ fn body(text: string, region: functions::Region, source: i64, borrow imports: [m
             pos = lex::skip(text, pos + byte_len(keyword));
             if keyword == "for" {
                 if lex::peek(text, pos) != 40 { return fail("expected-open-paren", pos); }
-                init: = statement::parse(text, lex::skip(text, pos + 1), borrow names, borrow headers, source, borrow imports, borrow types,
+                init: = statement::parse(text, lex::skip(text, pos + 1), borrow names, borrow headers, borrow constants, source, borrow imports, borrow types,
                     id, base, free, true, false);
                 if init.error != "" { return fail(init.error, init.at); }
                 for (op: ir::Instruction in borrow init.code) {
@@ -248,7 +255,7 @@ fn body(text: string, region: functions::Region, source: i64, borrow imports: [m
                 if !array_try_push(code, head) { return fail("instruction-limit", pos); }
                 exit = ir::Label::Leave {};
             }
-            condition: = expr::parse(text, pos, borrow names, borrow headers, source, borrow imports, borrow types, free, keyword == "for", false);
+            condition: = expr::parse(text, pos, borrow names, borrow headers, borrow constants, source, borrow imports, borrow types, free, keyword == "for", false);
             if condition.error != "" { return fail(condition.error, condition.at); }
             if condition.kind != m::BOOL { return fail("expected-bool", pos); }
             if slots < condition.slots { slots = condition.slots; }
@@ -263,7 +270,7 @@ fn body(text: string, region: functions::Region, source: i64, borrow imports: [m
             mut step: = m::no_code();
             if keyword == "for" {
                 if lex::peek(text, pos) != 59 { return fail("expected-semicolon", pos); }
-                update: = statement::parse(text, lex::skip(text, pos + 1), borrow names, borrow headers, source, borrow imports, borrow types,
+                update: = statement::parse(text, lex::skip(text, pos + 1), borrow names, borrow headers, borrow constants, source, borrow imports, borrow types,
                     id, base, free, false, true);
                 if update.error != "" { return fail(update.error, update.at); }
                 if slots < update.slots { slots = update.slots; }
@@ -276,7 +283,7 @@ fn body(text: string, region: functions::Region, source: i64, borrow imports: [m
             pos = lex::skip(text, pos + 1);
             continue;
         }
-        stmt: = statement::parse(text, pos, borrow names, borrow headers, source, borrow imports, borrow types,
+        stmt: = statement::parse(text, pos, borrow names, borrow headers, borrow constants, source, borrow imports, borrow types,
             id, blocks[depth].scope, free, false, false);
         if stmt.error != "" { return fail(stmt.error, stmt.at); }
         for (op: ir::Instruction in borrow stmt.code) {
@@ -318,6 +325,7 @@ pub fn parse_file(name: string, text: string) -> m::Program {
     index: = products::index(borrow graph.files, borrow graph.imports);
     if index.error != "" { return reject(index.error, index.origin, index.at); }
     mut headers: = functions::empty();
+    mut constants: = m::no_constants();
     mut region: = functions::Region { start: 0, end: 0, top_level: true };
     mut files: = array_repeat::<string>("", 0);
     for (source: i64, file: modules::File in borrow graph.files) {
@@ -328,25 +336,28 @@ pub fn parse_file(name: string, text: string) -> m::Program {
         names: = functions::index(file.text, source, file.body, borrow graph.imports, borrow index.types);
         if names.error != "" { return reject(names.error, origin, names.at); }
         if source == 0 { region = names.entry; }
+        for (item: m::Constant in borrow names.constants) {
+            constants = array_append(constants, item);
+        }
         for (header: m::Header in borrow names.headers) {
             if array_len(headers) >= 128 { return reject("instruction-limit", origin, header.start); }
             headers = array_append(headers, header);
         }
     }
-    entry: = body(text, region, 0, borrow graph.imports, borrow headers, borrow index.types, -1, 256);
+    entry: = body(text, region, 0, borrow graph.imports, borrow headers, borrow constants, borrow index.types, -1, 256);
     if entry.error != "" { return reject(entry.error, "", entry.at); }
     mut count: = array_len(entry.value.code);
     mut bodies: = array_repeat::<m::Body>(m::empty_body(), 0);
     for (mut i: = 0; i < array_len(headers); i = i + 1) {
         source: = headers[i].source;
         span: = functions::Region { start: headers[i].body, end: headers[i].end, top_level: false };
-        parsed: = body(graph.files[source].text, span, source, borrow graph.imports, borrow headers,
+        parsed: = body(graph.files[source].text, span, source, borrow graph.imports, borrow headers, borrow constants,
             borrow index.types, i, 256 - count);
         if parsed.error != "" { return reject(parsed.error, files[source], parsed.at); }
         bodies = array_append(bodies, parsed.value);
         count = count + array_len(parsed.value.code);
     }
-    if count == 0 && region.top_level { return reject("expected-statement", "", entry.at); }
+    if count == 0 && region.top_level && array_len(constants) == 0 { return reject("expected-statement", "", entry.at); }
     cycle: = functions::cycle(borrow bodies);
     if cycle.header >= 0 { return reject("recursive-call", files[headers[cycle.header].source], cycle.at); }
     return m::Program { entry: entry.value, types: index.types, headers: headers, functions: bodies, files: files,
