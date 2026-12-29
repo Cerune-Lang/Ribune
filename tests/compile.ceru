@@ -269,6 +269,41 @@ fn module_cases() -> bool {
     return true;
 }
 
+// Check the two packaged compilers with arguments that keep different
+// parser frames active. At the next level report the first rejected byte.
+fn call_limits() -> bool {
+    mut copies: = "a";
+    mut calls: = "1";
+    mut joins: = "\"\"";
+    for (mut n: = 1; n <= 25; n = n + 1) {
+        copies = concat("array_copy_range(", concat(copies, ",0,1)"));
+        calls = concat("f(", concat(calls, ")"));
+        joins = concat("concat(\"x\",", concat(joins, ")"));
+        if n < 24 { continue; }
+        a: = str::to_bytes(concat("a:=array_repeat::<u8>(1,1);b:=", concat(copies, ";")));
+        b: = str::to_bytes(concat("fn f(x:i64)->i64{return x;}print(", concat(calls, ");")));
+        c: = str::to_bytes(concat("s:=", concat(joins, ";")));
+        if n == 24 {
+            if !check_input(a, "ribune-v1 checked instructions=127\n") ||
+                !check_input(b, "ribune-v1 checked instructions=52\n") ||
+                !check_input(c, "ribune-v1 checked instructions=74\n") { return false; }
+        } else {
+            if !check_input(a, "ribune-v1 error expression-depth byte=455\n") ||
+                !check_input(b, "ribune-v1 error expression-depth byte=83\n") ||
+                !check_input(c, "ribune-v1 error expression-depth byte=274\n") { return false; }
+        }
+    }
+    // Each repetition enters two right operands and one field initializer.
+    mut left: = "type P{a:i64}print(";
+    mut right: = ");";
+    for (mut n: = 0; n < 8; n = n + 1) {
+        left = concat(left, "1+2*P{a:");
+        right = concat("}.a", right);
+    }
+    return check_input(str::to_bytes(concat(left, concat("1", right))), "ribune-v1 checked instructions=98\n") &&
+        check_input(str::to_bytes(concat(left, concat("(1)", right))), "ribune-v1 error expression-depth byte=84\n");
+}
+
 // Reaching the parser limit must yield a diagnostic, even on a Windows
 // stage 1 build with the default stack. Also check the last legal depth.
 fn product_limits() -> bool {
@@ -566,7 +601,7 @@ fn main() -> void {
     if !annotations::check_examples() { print("annotation checks failed"); return; }
     if !array_cases() || !byte_cases() || !string_cases() || !concat_cases() { return; }
     if !enum_cases() { return; }
-    if !check_limits() || !product_limits() || !module_cases() || !product_cases() { return; }
+    if !check_limits() || !call_limits() || !product_limits() || !module_cases() || !product_cases() { return; }
     if !check("harbour", "// 灯台から見える船の数\nprint(15 + 5 - 3);\nprint(9 - 12);\n", "7", "") { return; }
     if !check("limits", "// .globl injected_label\nprint(0);print(9223372036854775807);print(0-9223372036854775807-1);", "8", "") { return; }
     if !check("overflow", "print(7);\nprint(9223372036854775807 + 1);\n", "5", "") { return; }

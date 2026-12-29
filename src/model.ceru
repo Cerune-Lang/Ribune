@@ -19,8 +19,8 @@ pub type Definition {
 }
 
 pub fn type_id(borrow types: [Definition], source: i64, name: string) -> i64 {
-    for (i: i64, t: Definition in borrow types) {
-        if t.source == source && t.name == name { return i; }
+    for (mut i: = 0; i < array_len(types); i = i + 1) {
+        if types[i].source == source && types[i].name == name { return i; }
     }
     return -1;
 }
@@ -77,8 +77,8 @@ pub fn import_id(borrow imports: [Import], source: i64, alias: string) -> i64 {
 }
 
 pub fn function_id(borrow headers: [Header], source: i64, name: string) -> i64 {
-    for (i: i64, header: Header in borrow headers) {
-        if header.source == source && header.name == name { return i; }
+    for (mut i: = 0; i < array_len(headers); i = i + 1) {
+        if headers[i].source == source && headers[i].name == name { return i; }
     }
     return -1;
 }
