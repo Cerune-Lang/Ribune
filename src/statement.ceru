@@ -84,7 +84,7 @@ pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
                 if free >= 256 { return fail("frame-limit", pos); }
                 from: = lex::skip(text, pos + 1);
                 sub: = expr::parse(text, from, borrow bindings, borrow headers, source,
-                    borrow imports, borrow types, 1, free, 0, true);
+                    borrow imports, borrow types, free, true, false);
                 if sub.error != "" { return fail(sub.error, sub.at); }
                 if sub.kind != m::INT && sub.kind != m::NUMBER { return fail("expected-i64", from); }
                 close: = lex::skip(text, sub.at);
@@ -105,7 +105,7 @@ pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
     }
     if returning { kind = headers[id].result; }
     mut part: = expr::resolve(expr::parse(text, pos, borrow bindings, borrow headers, source,
-        borrow imports, borrow types, 1, scratch, 0, true), kind);
+        borrow imports, borrow types, scratch, true, kind == m::BYTE), kind);
     if !printing { part = expr::own(part, pos, scratch); }
     if part.error != "" { return fail(part.error, part.at); }
     if returning && headers[id].result != part.kind { return fail("return-type", pos); }

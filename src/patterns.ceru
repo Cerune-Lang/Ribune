@@ -38,7 +38,7 @@ pub fn read(text: string, start: i64, state: State, borrow bindings: [m::Binding
     if choice.error != "" { return fail(choice.error, choice.at); }
     if choice.kind != state.kind { return fail("pattern-type", start); }
     if state.covered[choice.tag] { return fail("covered-variant", start); }
-    fields: = products::members(types[state.kind], choice.tag);
+    fields: = products::members(borrow types, state.kind, choice.tag);
     mut names: = array_copy(bindings);
     mut seen: = array_repeat::<bool>(false, array_len(fields));
     mut pos: = lex::skip(text, choice.at + 1);

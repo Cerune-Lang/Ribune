@@ -53,7 +53,7 @@ pub fn programs() -> [Example] {
         completed("byteat", "230\n184\n175\n0\n255\n-1\n"),
         completed("bytefield", "184\n230\n175\ntrue\ntrue\nfalse\n"),
         completed("bytehint", "true\n256\n3\ntrue\n-9223372036854775808\n1\n"),
-        completed("bytecontext", "200\n"),
+        completed("bytecontext", "200\n5\n255\n9\n"),
         stopped("byteorder", "1\n2\n", "integer-conversion-out-of-range", "9", "82..97"),
         stopped("byteempty", "7\n", "integer-conversion-out-of-range", "3", "15..20"),
         from_module("bytelexneg", "7\n", "integer-conversion-out-of-range", "10", "159..167", " file=2", " file=2 source=lex.ceru"),

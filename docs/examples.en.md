@@ -193,6 +193,8 @@ print(data[0]);         // 230
 print(saved[1]);        // 0
 ```
 
+After `array_repeat: = 2;`, the expression `array_repeat::<u8>(7, array_repeat)` creates two elements with the value 7. The first name with `::<u8>` calls the array constructor. The final argument reads the local variable.
+
 | Operation | What the generated program does |
 | --- | --- |
 | `array_repeat::<u8>(seed, count)` | Evaluate the seed and then the count, once each, even for zero elements. |
@@ -307,6 +309,10 @@ match lamp {
 
 `print(n)` reads `7` from the saved value. The final `match` expression in the example reads the updated lamp and returns `false`. Look for `# rb variant=` in the assembly to find the declaration position and tag, and `# rb field=` to find each field offset.
 
+In `small: u8 = match lamp { Signal::Dark {} => 0, Signal::Light { level: _, red: _ } => 255 };` the destination gives each arm's result the type `u8`. A guard can still work with `i64` values. In the [executable test](../tests/compile.ceru) named `bytecontext` the guard checks `300 + 1 == 301` and the selected arm computes `2 + 3` as a byte.
+
+The result type of a `match` alone gives no type to a neighbouring integer. In `print((match lamp { Signal::Dark {} => 0, Signal::Light { level: _, red: _ } => 1 }) + 1u8);`, the final `1u8` gives the sum its type. Ribuné can look ahead this way once per expression at the start of a statement's value or condition. A top-level comparison first checks each side independently. Then a byte on one side can give the other side its type. Inside a function argument or a nested comparison, use explicit suffixes such as `0u8` and `1u8` in the arms.
+
 Include one unguarded arm for each variant. Use `red: _` to ignore a field. All arms of a `match` expression must yield the same type.
 
 [Ribuné’s instructions](../src/ir.ceru) use `Calculate` for addition, subtraction, multiplication, division and remainder. To multiply the current value by 4, the instruction pairs `Arithmetic::Multiply` with an `Operand::Literal` holding `4`. Passing a comparison such as `Relation::Equal` as the operator produces a type diagnostic at that argument.
@@ -371,4 +377,5 @@ The first `continue;` spans bytes `138..147` with LF line endings. Look it up in
 - Field defaults and comparison or display of whole values of named types remain future work. Compare or print individual fields such as `now.west.level` today.
 - Use either top-level statements or a parameterless `fn main() -> void` as the entry point. Combining both produces `mixed-main` at the first top-level statement. Reaching the end of `main` or executing `return;` exits with status 0.
 - A value-returning `fn` or `pub fn` takes zero to four parameters. Parameters and results can also use named types. Return at the end, in both arms of an `if`/`else` or in every arm of a `match`. Nesting of `if`, `else if`, `while`, `for` and `match` statements is limited to 24 levels. Ribuné reports the position of a recursive call. The expression parser allows 24 nested steps, counting entry into parentheses, arguments, field initializers, update bases, `match` expressions, subscripts, unary `-` and `!` and right operands.
+  For example, each layer of `1+2*P{a:…}.a` enters the right operand of `+`, the right operand of `*` and the initializer for `a`. Eight layers around `1` use 24 steps. Enclosing that final `1` in parentheses adds a step. The compiler reports `expression-depth` at the inner digit.
 - For rejected input the compiler returns `ribune-v1 error`, a reason and a byte offset when applicable. Both a successful compilation and a reported input error return status 0. Callers use a fresh directory and check for both `ribune-v1 ok` and a new output file.

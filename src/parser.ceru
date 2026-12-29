@@ -248,7 +248,7 @@ fn body(text: string, region: functions::Region, source: i64, borrow imports: [m
                 if !array_try_push(code, head) { return fail("instruction-limit", pos); }
                 exit = ir::Label::Leave {};
             }
-            condition: = expr::parse(text, pos, borrow names, borrow headers, source, borrow imports, borrow types, 1, free, 0, keyword == "for");
+            condition: = expr::parse(text, pos, borrow names, borrow headers, source, borrow imports, borrow types, free, keyword == "for", false);
             if condition.error != "" { return fail(condition.error, condition.at); }
             if condition.kind != m::BOOL { return fail("expected-bool", pos); }
             if slots < condition.slots { slots = condition.slots; }
