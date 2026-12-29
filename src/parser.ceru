@@ -339,22 +339,29 @@ pub fn parse_file(name: string, text: string) -> m::Program {
         for (item: m::Constant in borrow names.constants) {
             constants = array_append(constants, item);
         }
+        mut needed: i64 = array_len(headers) + array_len(names.headers);
+        if needed > 128 { needed = 128; }
+        array_reserve(headers, needed);
         for (header: m::Header in borrow names.headers) {
-            if array_len(headers) >= 128 { return reject("instruction-limit", origin, header.start); }
-            headers = array_append(headers, header);
+            if array_len(headers) >= 128 || !array_try_push(headers, header) {
+                return reject("instruction-limit", origin, header.start);
+            }
         }
     }
     entry: = body(text, region, 0, borrow graph.imports, borrow headers, borrow constants, borrow index.types, -1, 256);
     if entry.error != "" { return reject(entry.error, "", entry.at); }
     mut count: = array_len(entry.value.code);
     mut bodies: = array_repeat::<m::Body>(m::empty_body(), 0);
+    array_reserve(bodies, array_len(headers));
     for (mut i: = 0; i < array_len(headers); i = i + 1) {
         source: = headers[i].source;
         span: = functions::Region { start: headers[i].body, end: headers[i].end, top_level: false };
         parsed: = body(graph.files[source].text, span, source, borrow graph.imports, borrow headers, borrow constants,
             borrow index.types, i, 256 - count);
         if parsed.error != "" { return reject(parsed.error, files[source], parsed.at); }
-        bodies = array_append(bodies, parsed.value);
+        if !array_try_push(bodies, parsed.value) {
+            return reject("instruction-limit", files[source], headers[i].start);
+        }
         count = count + array_len(parsed.value.code);
     }
     if count == 0 && region.top_level && array_len(constants) == 0 { return reject("expected-statement", "", entry.at); }
