@@ -193,6 +193,8 @@ print(data[0]);         // 230
 print(saved[1]);        // 0
 ```
 
+たとえば `array_repeat: = 2;` と書いたあと、`array_repeat::<u8>(7, array_repeat)` は値が 7 の要素を2個作ります。先頭の `array_repeat::<u8>` は配列を作る関数を、最後の `array_repeat` は変数を指します。
+
 | 操作 | 生成したプログラムの動き |
 | --- | --- |
 | `array_repeat::<u8>(初期値, 個数)` | 初期値、個数の順に一度ずつ評価します。個数が 0 でも両方を評価します。 |

@@ -193,6 +193,8 @@ print(data[0]);         // 230
 print(saved[1]);        // 0
 ```
 
+After `array_repeat: = 2;`, the expression `array_repeat::<u8>(7, array_repeat)` creates two elements with the value 7. The first name with `::<u8>` calls the array constructor. The final argument reads the local variable.
+
 | Operation | What the generated program does |
 | --- | --- |
 | `array_repeat::<u8>(seed, count)` | Evaluate the seed and then the count, once each, even for zero elements. |

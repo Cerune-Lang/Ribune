@@ -47,7 +47,8 @@ pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import],
         name: = tokens::word(text, name_at);
         if !tokens::identifier(name) { return fail("expected-name", name_at); }
         if name == "concat" || name == "byte_len" || name == "array_len" ||
-            name == "array_repeat" || name == "array_copy_range" || name == "u8" || name == "i64" { return fail("reserved-function", name_at); }
+            name == "array_repeat" || name == "array_copy_range" || name == "bool" ||
+            name == "string" || name == "u8" || name == "i64" { return fail("reserved-function", name_at); }
         is_entry: = name == "main" && source == 0;
         if is_entry && !entry.top_level { return fail("duplicate-function", name_at); }
         if !is_entry && array_len(headers) >= 128 { return fail("instruction-limit", start); }
@@ -79,6 +80,7 @@ pub fn index(text: string, source: i64, from: i64, borrow imports: [m::Import],
                 pos = ref.at;
                 if lex::peek(text, pos) != 44 { break; }
                 pos = lex::skip(text, pos + 1);
+                if lex::peek(text, pos) == 41 { break; }
             }
         }
         if lex::peek(text, pos) != 41 { return fail("expected-close-paren", pos); }

@@ -2,6 +2,19 @@ import "../src/model.ceru" as m;
 import "../src/parser.ceru" as parser;
 
 fn main() -> void {
+    print(parser::parse("array_repeat:=7;print(array_repeat);").error == "");
+    print(parser::parse("array_repeat:=2;data:=array_repeat::<u8>(7,array_repeat);print(data[1]);").error == "");
+    print(parser::parse("fn val(array_repeat:i64,)->i64{return array_repeat;}print(val(2,));").error == "");
+    print(parser::parse("type array_repeat{x:i64} print(array_repeat{x:5}.x);").error == "");
+    print(parser::parse("print(array_repeat(1,2));").error == "expected-type-argument");
+    missing: = parser::parse("print(array_repeat::(1,2));");
+    print(missing.error == "expected-type-argument" && missing.at == 20);
+    print(parser::parse("fn bool()->i64{return 1;}").error == "reserved-function");
+    print(parser::parse("fn string()->i64{return 1;}").error == "reserved-function");
+    print(parser::parse("fn f(x:i64)->i64{return x;}print(f(1,,));").error == "argument-count");
+    call: = "fn f()->i64{return (/*港*/ (";
+    recursive: = parser::parse(concat(call, "f()));}"));
+    print(recursive.error == "recursive-call" && recursive.at == byte_len(call));
     empty: = parser::parse("fn main()->void{}");
     print(empty.error == "" && empty.count == 0);
     prefix: = "// 港\nfn main()->void{print(";

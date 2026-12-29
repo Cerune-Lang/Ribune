@@ -351,6 +351,7 @@ fn call(text: string, start: i64, open: i64, path: modules::Name, borrow binding
         if slots < arg.slots { slots = arg.slots; }
         pos = lex::skip(text, arg.at);
     }
+    if argc > 0 && lex::peek(text, pos) == 44 { pos = lex::skip(text, pos + 1); }
     if lex::peek(text, pos) != 41 { return fail("argument-count", pos); }
     pos = pos + 1;
     // Once the callee has copied the last argument, the result may reuse
@@ -384,7 +385,10 @@ fn prefix(text: string, start: i64, item: Expr, operator: i64) -> Expr {
     mut code: = item.code;
     if item.kind < 0 {
         last: = array_len(code) - 1;
-        code[last] = ir::Instruction { ..code[last], start: start, end: close + 1 };
+        // Cycle diagnostics point at the call even inside a parenthesized expression.
+        if ir::callee(code[last].action) < 0 {
+            code[last] = ir::Instruction { ..code[last], start: start, end: close + 1 };
+        }
     }
     return Expr { ..item, at: close + 1, code: code };
 }
@@ -425,20 +429,22 @@ fn operand(text: string, start: i64, borrow bindings: [m::Binding], borrow heade
     token: = tokens::word(text, pos);
     if token == "array_repeat" {
         colon: = lex::skip(text, start + byte_len(token));
-        if lex::peek(text, colon) != 58 || lex::peek(text, colon + 1) != 58 {
-            return fail("expected-type-argument", colon);
+        if lex::peek(text, colon) == 40 { return fail("expected-type-argument", colon); }
+        // A bare array_repeat can name a local. Only ::<...> introduces the builtin.
+        if lex::peek(text, colon) == 58 && lex::peek(text, colon + 1) == 58 &&
+                !ascii::initial(lex::peek(text, lex::skip(text, colon + 2))) {
+            angle: = lex::skip(text, colon + 2);
+            if lex::peek(text, angle) != 60 { return fail("expected-type-argument", angle); }
+            item: = lex::skip(text, angle + 1);
+            if tokens::word(text, item) != "u8" { return fail("expected-u8", item); }
+            close: = lex::skip(text, item + 2);
+            if lex::peek(text, close) != 62 { return fail("expected-close-angle", close); }
+            open: = lex::skip(text, close + 1);
+            if lex::peek(text, open) != 40 { return fail("expected-open-paren", open); }
+            path: = modules::Name { source: source, name: token, at: start, error: "" };
+            return call(text, start, open, path, borrow bindings, borrow headers, source, borrow imports,
+                borrow types, scratch, depth);
         }
-        angle: = lex::skip(text, colon + 2);
-        if lex::peek(text, angle) != 60 { return fail("expected-type-argument", angle); }
-        item: = lex::skip(text, angle + 1);
-        if tokens::word(text, item) != "u8" { return fail("expected-u8", item); }
-        close: = lex::skip(text, item + 2);
-        if lex::peek(text, close) != 62 { return fail("expected-close-angle", close); }
-        open: = lex::skip(text, close + 1);
-        if lex::peek(text, open) != 40 { return fail("expected-open-paren", open); }
-        path: = modules::Name { source: source, name: token, at: start, error: "" };
-        return call(text, start, open, path, borrow bindings, borrow headers, source, borrow imports,
-            borrow types, scratch, depth);
     }
     if token == "match" {
         return match_value(text, start, borrow bindings, borrow headers, source, borrow imports,
