@@ -86,7 +86,7 @@ pub fn programs() -> [Example] {
         completed("mirror", "6\n9\n"),
         from_module("coast", "3\n5\n", "division-by-zero", "3", "51..54", " file=2", " file=2 source=hazard.ceru"),
         completed("harbour", "17\n-3\n"),
-        completed("limits", "0\n9223372036854775807\n-9223372036854775808\n"),
+        completed("limits", "0\n9223372036854775807\n-9223372036854775808\n-9223372036854775807\n"),
         stopped("overflow", "7\n", "integer-overflow", "3", "16..39"),
         stopped("underflow", "12\n", "integer-overflow", "3", "26..49"),
         completed("locals", "17\n20\n15\n-3\n19\n19\n"),

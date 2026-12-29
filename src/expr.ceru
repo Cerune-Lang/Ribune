@@ -439,6 +439,32 @@ fn repeat_call(text: string, start: i64, colon: i64, borrow bindings: [m::Bindin
         borrow types, scratch, depth);
 }
 
+// When a positive integer overflowed, only grouping parentheses may
+// separate its digits from a leading minus. Keep the original diagnostic
+// for larger values and for arithmetic like -(9223372036854775808 + 0).
+fn grouped_min(text: string, start: i64, scratch: i64, error_at: i64) -> Expr {
+    mut pos: = lex::skip(text, start + 1);
+    mut groups: = 0;
+    while lex::peek(text, pos) == 40 {
+        groups = groups + 1;
+        pos = lex::skip(text, pos + 1);
+    }
+    if pos == error_at && ascii::digit(lex::peek(text, pos)) {
+        signed: = number(text, start, pos, scratch);
+        if signed.error == "" {
+            pos = signed.at;
+            while groups > 0 {
+                pos = lex::skip(text, pos);
+                if lex::peek(text, pos) != 41 { return fail("literal-out-of-range", error_at); }
+                pos = pos + 1;
+                groups = groups - 1;
+            }
+            return Expr { ..signed, at: pos };
+        }
+    }
+    return fail("literal-out-of-range", error_at);
+}
+
 // Parse one operand. A call, constructor or match already supplies its code.
 // Delay loading a local until we know the last field selected by the caller.
 fn operand(text: string, start: i64, borrow bindings: [m::Binding], borrow headers: [m::Header],
@@ -457,6 +483,9 @@ fn operand(text: string, start: i64, borrow bindings: [m::Binding], borrow heade
         if negate { rank = 7; }
         item: = expression(text, lex::skip(text, start + 1), borrow bindings, borrow headers, source,
             borrow imports, borrow types, rank, scratch, depth + 1, !negate || allow_construct, !negate && byte_context);
+        if c == 45 && item.error == "literal-out-of-range" {
+            return grouped_min(text, start, scratch, item.at);
+        }
         if item.error != "" { return fail(item.error, item.at); }
         return prefix(text, start, item, c);
     }

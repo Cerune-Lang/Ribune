@@ -43,6 +43,19 @@ fn main() -> void {
     print(parser::parse(concat(choice, "print(match x{E::A{}=>1,E::B{}=>2u8}==1u8);")).error == "arm-type");
     print(parser::parse(concat(choice, "print(1u8==match x{E::A{}=>1i64,E::B{}=>2});")).error == "operand-type");
     print(parser::parse(concat(choice, "print((match x{E::A{}=>1u8,E::B{}=>0u8})==(match x{E::A{}=>1,E::B{}=>2}));")).error == "");
+    minimum: = parser::parse("print(-(9223372036854775808));");
+    print(minimum.error == "" && minimum.count == 2 &&
+        minimum.entry.code[0].start == 6 && minimum.entry.code[0].end == 28);
+    print(parser::parse("print(-(/* gap */ (09223372036854775808i64)) + 1);").error == "");
+    print(parser::parse("print(-(9223372036854775809));").error == "literal-out-of-range");
+    print(parser::parse("print(-(9223372036854775808 + 0));").error == "literal-out-of-range");
+    print(parser::parse("print(-(9223372036854775808u8));").error != "");
+    print(parser::parse("print(-(-9223372036854775808));").error == "");
+    print(parser::parse("fn f(a:i64,b:i64)->i64{return a+b;}print(f(-(9223372036854775808),1));").count == 9);
+    mut grouped: = "9223372036854775808";
+    for (mut i: = 0; i < 23; i = i + 1) { grouped = concat("(", concat(grouped, ")")); }
+    print(parser::parse(concat("print(-", concat(grouped, ");"))).count == 2);
+    print(parser::parse(concat("print(-(", concat(grouped, "));"))).error == "expression-depth");
     empty: = parser::parse("fn main()->void{}");
     print(empty.error == "" && empty.count == 0);
     prefix: = "// 港\nfn main()->void{print(";
