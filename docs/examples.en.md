@@ -311,7 +311,7 @@ match lamp {
 
 In `small: u8 = match lamp { Signal::Dark {} => 0, Signal::Light { level: _, red: _ } => 255 };` the destination gives each arm's result the type `u8`. A guard can still work with `i64` values. In the [executable test](../tests/compile.ceru) named `bytecontext` the guard checks `300 + 1 == 301` and the selected arm computes `2 + 3` as a byte.
 
-Ribuné has limited inference across arithmetic and comparison operands. To compare a `match` result with `1u8` on either side, write explicit suffixes such as `0u8` and `1u8` in the arms.
+The result type of a `match` alone gives no type to a neighbouring integer. In `print((match lamp { Signal::Dark {} => 0, Signal::Light { level: _, red: _ } => 1 }) + 1u8);`, the final `1u8` gives the sum its type. Ribuné can look ahead this way once per expression at the start of a statement's value or condition. A top-level comparison first checks each side independently. Then a byte on one side can give the other side its type. Inside a function argument or a nested comparison, use explicit suffixes such as `0u8` and `1u8` in the arms.
 
 Include one unguarded arm for each variant. Use `red: _` to ignore a field. All arms of a `match` expression must yield the same type.
 
