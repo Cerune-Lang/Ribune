@@ -15,6 +15,17 @@ fn main() -> void {
     call: = "fn f()->i64{return (/*港*/ (";
     recursive: = parser::parse(concat(call, "f()));}"));
     print(recursive.error == "recursive-call" && recursive.at == byte_len(call));
+    choice: = "enum E{A,B} x:=E::A{};";
+    print(parser::parse(concat(choice, "a:u8=match x{E::A{}=>0,E::B{}=>1u8};print(a);")).error == "");
+    print(parser::parse(concat(choice, "a:=match x{E::A{}=>0,E::B{}=>1u8};")).error == "arm-type");
+    print(parser::parse(concat(choice, "a:u8=match x{E::A{}=>1,E::B{}=>256};")).error == "literal-out-of-range");
+    print(parser::parse(concat(choice, "a:u8=(match x{E::A{}=>match x{E::A{}=>255,E::B{}=>0},E::B{}=>1});")).error == "");
+    print(parser::parse(concat(choice, "a:u8=match x{E::A{} if 300+1==301=>7,E::A{}=>9,E::B{}=>0};print(a);")).error == "");
+    print(parser::parse(concat(choice, "print(u8(match x{E::A{}=>256,E::B{}=>0}));")).error == "");
+    print(parser::parse(concat(choice, "mut a:u8=1;a=1+match x{E::A{}=>2,E::B{}=>3};")).error == "");
+    print(parser::parse(concat(choice, "fn take(v:u8)->u8{return v;}print(take(match x{E::A{}=>2,E::B{}=>3}));")).error == "");
+    print(parser::parse(concat(choice, "print(1u8==match x{E::A{}=>1,E::B{}=>2u8});")).error == "arm-type");
+    print(parser::parse(concat(choice, "print(1u8+match x{E::A{}=>1,E::B{}=>2u8});")).error == "");
     empty: = parser::parse("fn main()->void{}");
     print(empty.error == "" && empty.count == 0);
     prefix: = "// 港\nfn main()->void{print(";

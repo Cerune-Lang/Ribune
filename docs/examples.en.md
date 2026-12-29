@@ -309,6 +309,10 @@ match lamp {
 
 `print(n)` reads `7` from the saved value. The final `match` expression in the example reads the updated lamp and returns `false`. Look for `# rb variant=` in the assembly to find the declaration position and tag, and `# rb field=` to find each field offset.
 
+In `small: u8 = match lamp { Signal::Dark {} => 0, Signal::Light { level: _, red: _ } => 255 };` the destination gives each arm's result the type `u8`. A guard can still work with `i64` values. In the [executable test](../tests/compile.ceru) named `bytecontext` the guard checks `300 + 1 == 301` and the selected arm computes `2 + 3` as a byte.
+
+Ribuné has limited inference across arithmetic and comparison operands. To compare a `match` result with `1u8` on either side, write explicit suffixes such as `0u8` and `1u8` in the arms.
+
 Include one unguarded arm for each variant. Use `red: _` to ignore a field. All arms of a `match` expression must yield the same type.
 
 [Ribuné’s instructions](../src/ir.ceru) use `Calculate` for addition, subtraction, multiplication, division and remainder. To multiply the current value by 4, the instruction pairs `Arithmetic::Multiply` with an `Operand::Literal` holding `4`. Passing a comparison such as `Relation::Equal` as the operator produces a type diagnostic at that argument.

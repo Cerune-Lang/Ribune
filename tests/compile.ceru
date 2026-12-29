@@ -459,7 +459,7 @@ fn byte_cases() -> bool {
     if !check("byteat", "print(\"港\"[0]);print(i64(\"港\"[1]));print(\"港\"[2]);print(\"a\\0b\"[1]);print(u8(255));print(-1);", "30", "") { return false; }
     if !check("bytefield", "type Frame{b:u8,s:string}fn field(x:Frame)->u8{return x.s[i64(x.b)];}x:=Frame{b:1,s:\"港\"};print(field(x));print(x.s[0]);print(x.s[2]);print(175==x.s[2]);print(true || x.s[3]==0);print(false && x.s[-1]==0);", "60", "") { return false; }
     if !check("bytehint", "print(\"港\"[0]==230);print(i64(255u8)+1);print(1+2u8);print(u8(42)==42);print(-9223372036854775808);print(-(-1));", "24", "") { return false; }
-    if !check("bytecontext", "fn f(x:u8)->u8{return x;}print(f(200));", "6", "") { return false; }
+    if !check("bytecontext", "fn f(x:u8)->u8{return x;}print(f(200));enum E{A{n:i64}}e:=E::A{n:300};n:u8=match e{E::A{n:v} if v+1==301=>2+3,E::A{n:_}=>0};print(n);fn small(a:E)->u8{return match a{E::A{n:_}=>255};}mut b:=array_repeat::<u8>(0,1);b[match e{E::A{n:_}=>0}]=match e{E::A{n:_}=>9};print(small(e));print(b[0]);", "89", "") { return false; }
     if !check("byteorder", "fn text()->string{print(1);return \"港\";}fn index()->i64{print(2);return 3;}print(text()[index()]);print(99);", "16", "") { return false; }
     if !check("byteempty", "print(7);print(\"\"[0]);print(9);", "10", "") { return false; }
     if !check("bytelexneg", "import \"lex.ceru\" as lex;print(7);print(lex::peek(\"a\",-1));", "209", "") { return false; }
