@@ -1,7 +1,25 @@
 import "../src/model.ceru" as m;
 import "../src/parser.ceru" as parser;
 
+fn byte_comparisons() -> bool {
+    head: = "enum E{A} x:=E::A{};";
+    plain: = parser::parse(concat(head, "print(1u8==match x{E::A{}=>1});"));
+    group: = parser::parse(concat(head, "print((1u8==match x{E::A{}=>1}));"));
+    if plain.error != "" || group.error != "" || group.count != plain.count { return false; }
+    if parser::parse(concat(head, "print(((match x{E::A{}=>1}==1u8)));")).error != "" { return false; }
+    if parser::parse(concat(head, "fn f(v:bool)->bool{return v;}print(f(1u8<match x{E::A{}=>2}));")).error != "" { return false; }
+    if parser::parse(concat(head, "print(2u8==(match x{E::A{}=>1})+1u8);")).error != "" { return false; }
+    if parser::parse(concat(head, "print(true&&((match x{E::A{}=>1})+1u8==2u8));")).error != "" { return false; }
+    right: = parser::parse(concat(head, "print((1u8==match x{E::A{}=>1i64}));"));
+    left: = parser::parse(concat(head, "print((match x{E::A{}=>1i64}==1u8));"));
+    mixed: = parser::parse("enum E{A,B} x:=E::A{};print((1u8==match x{E::A{}=>1,E::B{}=>2u8}));");
+    wide: = parser::parse(concat(head, "print((1u8==match x{E::A{}=>256u8}));"));
+    return right.error == "operand-type" && right.at == 30 && left.error == "operand-type" && left.at == 48 &&
+        mixed.error == "arm-type" && mixed.at == 60 && wide.error == "literal-out-of-range" && wide.at == 48;
+}
+
 fn main() -> void {
+    print(byte_comparisons());
     print(parser::parse("array_repeat:=7;print(array_repeat);").error == "");
     print(parser::parse("array_repeat:=2;data:=array_repeat::<u8>(7,array_repeat);print(data[1]);").error == "");
     print(parser::parse("fn val(array_repeat:i64,)->i64{return array_repeat;}print(val(2,));").error == "");

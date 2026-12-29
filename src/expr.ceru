@@ -621,21 +621,16 @@ pub fn parse(text: string, start: i64, borrow bindings: [m::Binding], borrow hea
     first: = expression(text, start, borrow bindings, borrow headers, source, borrow imports,
         borrow types, 1, scratch, 0, allow_construct, byte_context);
     // A suffix near the end can type a match inside parentheses on the left.
-    // Retry only at the expression entry. Parsing never executes the instructions.
+    // The first operand may fail before chain() can see the suffix.
     if !byte_context && (first.error == "operand-type" || first.error == "arm-type") {
         typed: = expression(text, start, borrow bindings, borrow headers, source, borrow imports,
             borrow types, 5, scratch, 0, allow_construct, true);
-        if typed.error == "" && typed.kind == m::BYTE {
+        if typed.error == "" && typed.kind == m::BYTE && typed.byte_hint {
             at: = lex::skip(text, typed.at);
             operator: = ops::spelling(lex::peek(text, at), lex::peek(text, at + 1));
-            rank: = ops::precedence(operator);
-            // A comparison can supply the type only if its operands checked independently.
-            comparison: = (rank == 3 || rank == 4) && first.error == "operand-type" && first.at == at;
-            if typed.byte_hint || comparison {
-                if rank < 1 { return typed; }
-                return chain(text, start, typed, at, operator, borrow bindings, borrow headers, source,
-                    borrow imports, borrow types, 1, scratch, 0, allow_construct, false);
-            }
+            if ops::precedence(operator) < 1 { return typed; }
+            return chain(text, start, typed, at, operator, borrow bindings, borrow headers, source,
+                borrow imports, borrow types, 1, scratch, 0, allow_construct, false);
         }
     }
     return first;
@@ -709,10 +704,33 @@ fn chain(text: string, start: i64, first: Expr, first_at: i64, first_op: string,
         mut raw: = expression(text, from, borrow bindings, borrow headers, source, borrow imports,
             borrow types, rank + 1, scratch + 1, depth + 1, allow_construct, right_byte);
         if raw.error != "" { return fail(raw.error, raw.at); }
-        if depth == 0 && (rank == 3 || rank == 4) && kind == m::BYTE && raw.kind == m::INT {
+        if (rank == 3 || rank == 4) && kind == m::BYTE && raw.kind == m::INT {
             candidate: = expression(text, from, borrow bindings, borrow headers, source, borrow imports,
                 borrow types, rank + 1, scratch + 1, depth + 1, allow_construct, true);
             if candidate.error == "" && candidate.kind == m::BYTE { raw = candidate; }
+        }
+        // A match on the left can also acquire its type here. Recheck only
+        // the arithmetic at this precedence, keeping the original depth.
+        if !byte_context && rank >= 3 && kind == m::INT && raw.kind == m::BYTE {
+            mut floor: = 5;
+            if minimum > floor { floor = minimum; }
+            typed: = expression(text, start, borrow bindings, borrow headers, source, borrow imports,
+                borrow types, floor, scratch, depth, allow_construct, true);
+            if typed.error == "" && typed.kind == m::BYTE && (rank <= 4 || typed.byte_hint) {
+                code = typed.code;
+                array_reserve(code, 256);
+                kind = typed.kind;
+                slots = typed.slots;
+                end = typed.at;
+                if rank >= 5 {
+                    // The new code already includes the operator and its right operand.
+                    hint = typed.byte_hint;
+                    at = lex::skip(text, end);
+                    operator = ops::spelling(lex::peek(text, at), lex::peek(text, at + 1));
+                    rank = ops::precedence(operator);
+                    continue;
+                }
+            }
         }
         right: = resolve(raw, kind);
         if right.error != "" { return fail(right.error, right.at); }
