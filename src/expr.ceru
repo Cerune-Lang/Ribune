@@ -542,6 +542,13 @@ fn operand(text: string, start: i64, borrow bindings: [m::Binding], borrow heade
         return apply(text, start, open, path, borrow bindings, borrow headers, borrow constants, source,
             borrow imports, borrow types, scratch, depth);
     }
+    return reference(path, start, pos, open, source, scratch, borrow bindings, borrow constants);
+}
+
+// Look up a value only after ruling out calls and constructors. These
+// temporaries then occupy one frame even when match guards are nested.
+fn reference(path: modules::Name, start: i64, pos: i64, open: i64, source: i64, scratch: i64,
+        borrow bindings: [m::Binding], borrow constants: [m::Constant]) -> Expr {
     constant: = m::constant_id(borrow constants, path.source, path.name);
     if constant >= 0 {
         item: = constants[constant];
