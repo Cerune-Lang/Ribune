@@ -1,8 +1,8 @@
 import "tide.ceru" as tide;
 import "tower.ceru" as tower;
 
-print(tide::level(4));
-print(tower::level(4));
+print(tide::level(tide::READING));
+print(tower::level(tower::sea::READING));
 print(tower::sea::level(2));
 print(level(4));
 

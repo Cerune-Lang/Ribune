@@ -29,6 +29,8 @@ The input tests also feed nested type constructors and `match` expressions direc
 
 The guard in `E::A{} if … => true` can itself contain a `match`. The test generates 244 instructions at 15 levels. At 24 levels it exceeds the 256-instruction limit at byte 796. At 25 levels it reaches the expression depth limit first, while parsing the inner guard at byte 463.
 
+Check the reason for stopping too. The [input test](../tests/compile.ceru) builds a 967-byte expression with 24 levels. Windows exit code `0xc00000fd` means the stage 1 process exhausted its stack before Ribuné could report the offending byte. The [expression parser](../src/expr.ceru) handles calls and constructors first. Only a name lookup calls `reference`, so the temporaries for that lookup occupy a frame only when needed.
+
 ### Check the source and executable for stage 1
 
 The [verification plan](../Cerune.release.toml) runs the parser suite, a loop, a misplaced `break` and an import from standard input on four routes each. It then gives the loop to the built compiler and checks that it reports 13 operations. Use `target/stage1` from the [Linux build](examples.en.md#build-and-run-on-linux) and a fresh receipt filename.

@@ -2,7 +2,7 @@
 
 [Ribuné](../README.md) · [English](examples.en.md)
 
-最初に港の例で、ソースから実行ファイルを作ります。その後は、[別のファイルの関数](#同じ名前の関数を使い分ける)、[バイト配列](#バイト配列をコピーして書き換える)、[関数呼出し](#自分の計算式をコンパイルする)、[反復](#どの行から繰り返すか)など、読みたい例を選べます。以下のコマンドはリポジトリのルートで実行します。
+最初に港の例で、ソースから実行ファイルを作ります。その後は、[別のファイルの関数](#同じ名前の関数を使い分ける)、[定数](#潮位の測定値を定数にする)、[バイト配列](#バイト配列をコピーして書き換える)、[関数呼出し](#自分の計算式をコンパイルする)、[反復](#どの行から繰り返すか)など、読みたい例を選べます。以下のコマンドはリポジトリのルートで実行します。
 
 ## いま動く例
 
@@ -79,8 +79,8 @@ print(1); /* outer /* inner */
 
 | 呼出し | 計算 | 出力 |
 | --- | --- | ---: |
-| `tide::level(4)` | 潮位を2倍にする | 8 |
-| `tower::level(4)` | 潮位に塔の高さ3を加える | 11 |
+| `tide::level(tide::READING)` | 測定値4を2倍にする | 8 |
+| `tower::level(tower::sea::READING)` | 同じ測定値から求めた潮位8に塔の高さ3を足す | 11 |
 | `tower::sea::level(2)` | 公開した別名 `sea` から同じ潮位の関数を呼ぶ | 4 |
 | `level(4)` | 入口の関数が引数をそのまま返す | 4 |
 
@@ -96,9 +96,40 @@ target/station
 
 `station.s` の `# rb import` に読込み元の番号、UTF-8 のバイト位置、別名と参照先が残ります。`tide` と `sea` はどちらもファイル2です。命令の `bytes` は定義元のファイルの先頭を0として数えます。例えば [停止する例](../tests/compile.ceru) の `bytes=51..54 file=2 source=hazard.ceru` は、2番目に読んだファイルの `8/n` を指します。
 
-- ファイルの冒頭に `import "tide.ceru" as tide;` と書きます。ほかのファイルへ公開する関数は `pub fn`、型は `pub type` または `pub enum` と書きます。別名を次のファイルからも使うときは `pub import` と書きます。
+- ファイルの冒頭に `import "tide.ceru" as tide;` と書きます。ほかのファイルへ公開する関数は `pub fn`、定数は `pub const`、型は `pub type` または `pub enum` と書きます。別名を次のファイルからも使うときは `pub import` と書きます。
 - 読み込む側と同じ `--file-root` 直下にファイルを置きます。読み込める名前は半角英数字・`_`・`-` に `.ceru` を付けたものです。ファイル名は同じ綴りを使ってください。入口から順にたどり、同じ名前は一度だけ読みます。
 - 入口を含めて128ファイル、合計16 KiBまでです。循環する import や、読み込んだファイルにあるトップレベルの文は、その位置で診断します。標準入力の `--check` は単一ファイル用で、`import` の位置に `import-needs-file` を返します。
+
+## 潮位の測定値を定数にする
+
+[tide.ceru](../examples/tide.ceru) では、`READING` がセンサーの測定値、`SCALE` が潮位に換算するための倍率です。
+
+```cerune
+pub const READING: i64 = 4;
+const SCALE: i64 = 2;
+
+fn adjust(n: i64) -> i64 { return n * SCALE; }
+```
+
+`pub const` で公開した `READING` は、[station.ceru](../examples/station.ceru) から `tide::READING` と書いて読めます。`tower::sea::READING` も同じ値を指します。`SCALE` は `tide.ceru` の中で使う定数です。
+
+上でコピーした `target/station-src/tide.ceru` の `READING` を `5` に変え、新しいファイル名で組み立てます。先頭の2行が `10` と `13` になります。
+
+```sh
+target/stage1/program --cerune-runtime-v1 --file-root target/station-src -- "$target" station.ceru station5.s
+clang --target="$target" target/station-src/station5.s -o target/station5
+target/station5
+```
+
+Ribuné は関数の外に書いた定数を先に読み、使う場所に値を埋め込みます。関数より後に宣言した定数も使えます。型と値は次のように書きます。
+
+| 型 | 宣言例 | 値 |
+| --- | --- | --- |
+| `i64` | `const OFFSET: i64 = -2;` | 符号付きの整数 |
+| `u8` | `const MAX: u8 = 255;` | 0〜255の整数 |
+| `bool` | `const ENABLED: bool = true;` | `true` または `false` |
+
+`=` の右には表のように値を1つ書きます。掛け算などの計算は `adjust` のように関数の中で行えます。
 
 ## コピーした値はいつ変わるか
 
@@ -335,7 +366,9 @@ print(2u8 == (match x { E::A {} => 1 }) + 1u8);
 
 [Ribuné の命令](../src/ir.ceru)では、加減乗除と剰余を `Calculate` で表します。たとえば「今の値に 4 を掛ける」命令には、演算の種類 `Arithmetic::Multiply` と右辺 `Operand::Literal` の値 `4` を記録します。比較に使う `Relation::Equal` を演算の欄に渡すと、その位置で型の誤りを検出できます。
 
-[再コンパイルの試験](../tests/compile.ceru)では、Ribuné 自身がこのファイルを読み、24種類の命令から関数呼出しを見つける `callee` をコンパイルします。実行すると `Call` では呼出し先の番号が、`Load`、`Calculate`、`Print`、`Concat` では `-1` が返ります。
+比較命令 `Compare` は、右辺を `input` に、比較方法を `relation` に記録します。例えば `n == 4` では `Relation::Equal`、`name == "港"` では `Relation::TextEqual`、`name != "港"` では `Relation::TextNotEqual` を使います。整数と文字列で右辺の欄を共用すると、Cerune v0.11.0 で Ribuné を組み立てるときに命令をコピーする処理が短くなり、出自の名前を含むシンボル数が100万件の上限に収まります。
+
+[再コンパイルの試験](../tests/compile.ceru)では、Ribuné 自身がこのファイルを読み、23種類の命令から関数呼出しを見つける `callee` をコンパイルします。実行すると `Call` では呼出し先の番号が、`Load`、`Calculate`、`Print`、`Concat` では `-1` が返ります。
 
 ## 自分の計算式をコンパイルする
 

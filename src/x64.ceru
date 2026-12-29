@@ -89,15 +89,25 @@ fn restore(frame: string) -> string {
     return concat("  addq $", concat(frame, ", %rsp\n  retq\n"));
 }
 
-fn compare(relation: ir::Relation) -> string {
+fn compare(relation: ir::Relation, managed: bool) -> string {
+    mut condition: = "";
     match relation {
-        ir::Relation::Equal {} => { return "sete"; },
-        ir::Relation::NotEqual {} => { return "setne"; },
-        ir::Relation::Less {} => { return "setl"; },
-        ir::Relation::LessEqual {} => { return "setle"; },
-        ir::Relation::Greater {} => { return "setg"; },
-        ir::Relation::GreaterEqual {} => { return "setge"; },
+        ir::Relation::Equal {} => { condition = "sete"; },
+        ir::Relation::NotEqual {} => { condition = "setne"; },
+        ir::Relation::Less {} => { condition = "setl"; },
+        ir::Relation::LessEqual {} => { condition = "setle"; },
+        ir::Relation::Greater {} => { condition = "setg"; },
+        ir::Relation::GreaterEqual {} => { condition = "setge"; },
+        ir::Relation::TextEqual {} => { return compare_text(managed); },
+        ir::Relation::TextNotEqual {} => { return concat(compare_text(managed), "  xorq $1, %rax\n"); },
     }
+    return concat("  cmpq %r10, %rax\n  ", concat(condition, " %al\n  movzbq %al, %rax\n"));
+}
+
+fn compare_text(managed: bool) -> string {
+    mut text: = "  call rb_text_equal\n";
+    if managed { text = concat(text, "  xorl %r8d, %r8d\n"); }
+    return text;
 }
 
 fn branch(test: ir::Test) -> string {
@@ -287,8 +297,7 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
             },
             ir::Action::Compare { relation: relation, input: input } => {
                 text = concat(text, load(input, "%r10"));
-                text = concat(text, concat("  cmpq %r10, %rax\n  ", compare(relation)));
-                text = concat(text, " %al\n  movzbq %al, %rax\n");
+                text = concat(text, compare(relation, managed));
             },
             ir::Action::Jump { test: test, label: role, site: site } => {
                 text = concat(text, concat(branch(test), concat(concat(destination(role, site), suffix), "\n")));
@@ -368,12 +377,6 @@ fn emit_body(body: p::Body, windows: bool, id: i64, base: i64, source: i64, orig
             ir::Action::Negate {} => {
                 text = concat(text, concat("  negq %rax\n  jo .Loverflow", concat(label, "\n")));
                 errors = concat(errors, failure(concat("overflow", label), bytes, "integer-overflow", fail));
-            },
-            ir::Action::TextEqual { input: input, invert: invert } => {
-                text = concat(text, load(input, "%r10"));
-                text = concat(text, "  call rb_text_equal\n");
-                if managed { text = concat(text, "  xorl %r8d, %r8d\n"); }
-                if invert { text = concat(text, "  xorq $1, %rax\n"); }
             },
             ir::Action::PrintText {} => {
                 text = concat(text, concat("  call rb_print_text\n  testl %eax, %eax\n  jne ", concat(fail, "\n")));

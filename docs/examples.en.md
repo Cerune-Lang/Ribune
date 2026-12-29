@@ -2,7 +2,7 @@
 
 [Ribuné](../README.en.md) · [日本語](examples.ja.md)
 
-Build an executable for the harbour example first. Then try [imports](#call-functions-with-the-same-name), [byte arrays](#copy-and-update-a-byte-array), [function calls](#compile-functions-from-ribuné-itself) or [loops](#where-does-a-loop-resume). Run the commands from the repository root.
+Build an executable for the harbour example first. Then try [imports](#call-functions-with-the-same-name), [constants](#name-a-tide-reading), [byte arrays](#copy-and-update-a-byte-array), [function calls](#compile-functions-from-ribuné-itself) or [loops](#where-does-a-loop-resume). Run the commands from the repository root.
 
 ## Try the first program
 
@@ -79,8 +79,8 @@ The [execution guide](routes.en.md) also shows how to check the same input with 
 
 | Call | Calculation | Output |
 | --- | --- | ---: |
-| `tide::level(4)` | Double the tide reading | 8 |
-| `tower::level(4)` | Add the tower height of 3 to the tide level | 11 |
+| `tide::level(tide::READING)` | Double the reading of 4 | 8 |
+| `tower::level(tower::sea::READING)` | Add the tower height of 3 to the tide level of 8 | 11 |
 | `tower::sea::level(2)` | Reach the same tide function through the public alias `sea` | 4 |
 | `level(4)` | The local function returns its argument | 4 |
 
@@ -96,9 +96,40 @@ target/station
 
 In `station.s`, each `# rb import` records the importing file number, UTF-8 byte offset, alias and destination. Both `tide` and `sea` refer to file 2. Instruction offsets start at zero in the defining file. For example, `bytes=51..54 file=2 source=hazard.ceru` in the [failure test](../tests/compile.ceru) points to `8/n` in the second file.
 
-- Put `import "tide.ceru" as tide;` at the start of the file. Use `pub fn` to expose a function, `pub type` or `pub enum` to expose a type and `pub import` to expose an alias.
+- Put `import "tide.ceru" as tide;` at the start of the file. Use `pub fn` to expose a function, `pub const` to expose a constant, `pub type` or `pub enum` to expose a type and `pub import` to expose an alias.
 - Put the files directly under the same `--file-root`. Use ASCII letters, digits, `_` and `-` followed by `.ceru`. Use consistent spelling. The loader walks imports depth first and reads each distinct name once.
 - The entry and imports together can use up to 128 files and 16 KiB. The compiler reports cycles and top-level statements in imported files at their source positions. Standard input mode (`--check`) reads one source and reports `import-needs-file` at an import.
+
+## Name a tide reading
+
+In [tide.ceru](../examples/tide.ceru), `READING` names the sensor reading and `SCALE` sets the factor that converts it to a tide level.
+
+```cerune
+pub const READING: i64 = 4;
+const SCALE: i64 = 2;
+
+fn adjust(n: i64) -> i64 { return n * SCALE; }
+```
+
+`pub const` lets [station.ceru](../examples/station.ceru) read `tide::READING`. The public alias in `tower.ceru` gives `tower::sea::READING` the same value. `SCALE` is private to `tide.ceru`.
+
+Set `READING` to `5` in the copy at `target/station-src/tide.ceru`. Build again using a fresh output name. The first two lines now print `10` and `13`.
+
+```sh
+target/stage1/program --cerune-runtime-v1 --file-root target/station-src -- "$target" station.ceru station5.s
+clang --target="$target" target/station-src/station5.s -o target/station5
+target/station5
+```
+
+Ribuné collects constants declared outside functions and inserts their values at each use. A function can refer to a constant declared later in the file.
+
+| Type | Declaration | Value |
+| --- | --- | --- |
+| `i64` | `const OFFSET: i64 = -2;` | A signed integer |
+| `u8` | `const MAX: u8 = 255;` | An integer from 0 to 255 |
+| `bool` | `const ENABLED: bool = true;` | `true` or `false` |
+
+Write a single literal after `=` as shown in the table. You can perform calculations inside a function, as `adjust` does with multiplication.
 
 ## What changes after a copy?
 
@@ -333,7 +364,9 @@ Include one unguarded arm for each variant. Use `red: _` to ignore a field. All 
 
 [Ribuné’s instructions](../src/ir.ceru) use `Calculate` for addition, subtraction, multiplication, division and remainder. To multiply the current value by 4, the instruction pairs `Arithmetic::Multiply` with an `Operand::Literal` holding `4`. Passing a comparison such as `Relation::Equal` as the operator produces a type diagnostic at that argument.
 
-[The recompilation test](../tests/compile.ceru) asks Ribuné to read this file and compile its own `callee` function, which finds calls among 24 kinds of instruction. Running the result returns the function number for `Call` and `-1` for `Load`, `Calculate`, `Print` and `Concat`.
+The `Compare` instruction stores the right operand in `input` and the comparison to perform in `relation`. For example, `n == 4` uses `Relation::Equal`, `name == "港"` uses `Relation::TextEqual`, and `name != "港"` uses `Relation::TextNotEqual`. Sharing the operand field lets Cerune v0.11.0 generate less code to copy each instruction when building Ribuné. The resulting object fits within the limit of one million symbols including origin labels.
+
+[The recompilation test](../tests/compile.ceru) asks Ribuné to read this file and compile its own `callee` function, which finds calls among 23 kinds of instruction. Running the result returns the function number for `Call` and `-1` for `Load`, `Calculate`, `Print` and `Concat`.
 
 ## Compile functions from Ribuné itself
 

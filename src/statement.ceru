@@ -19,7 +19,7 @@ fn fail(reason: string, at: i64) -> Statement {
 }
 
 pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
-        borrow headers: [m::Header], source: i64, borrow imports: [m::Import], borrow types: [m::Definition],
+        borrow headers: [m::Header], borrow constants: [m::Constant], source: i64, borrow imports: [m::Import], borrow types: [m::Definition],
         id: i64, scope: i64, free: i64,
         initializer: bool, update: bool) -> Statement {
     mut name_at: = statement;
@@ -54,6 +54,10 @@ pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
         if !tokens::identifier(name) { return fail("expected-name", name_at); }
         index: = m::lookup(borrow bindings, name);
         declare = lex::peek(text, pos) == 58;
+        if m::constant_id(borrow constants, source, name) >= 0 {
+            if declare { return fail("constant-conflict", name_at); }
+            return fail("immutable-constant", name_at);
+        }
         if declare {
             if m::import_id(borrow imports, source, name) >= 0 { return fail("alias-conflict", name_at); }
             if update { return fail("expected-assignment", statement); }
@@ -83,7 +87,7 @@ pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
                 if kind != m::BYTES { return fail("expected-byte-array", statement); }
                 if free >= 256 { return fail("frame-limit", pos); }
                 from: = lex::skip(text, pos + 1);
-                sub: = expr::parse(text, from, borrow bindings, borrow headers, source,
+                sub: = expr::parse(text, from, borrow bindings, borrow headers, borrow constants, source,
                     borrow imports, borrow types, free, true, false);
                 if sub.error != "" { return fail(sub.error, sub.at); }
                 if sub.kind != m::INT && sub.kind != m::NUMBER { return fail("expected-i64", from); }
@@ -104,7 +108,7 @@ pub fn parse(text: string, statement: i64, borrow bindings: [m::Binding],
         pos = lex::skip(text, pos + 1);
     }
     if returning { kind = headers[id].result; }
-    mut part: = expr::resolve(expr::parse(text, pos, borrow bindings, borrow headers, source,
+    mut part: = expr::resolve(expr::parse(text, pos, borrow bindings, borrow headers, borrow constants, source,
         borrow imports, borrow types, scratch, true, kind == m::BYTE), kind);
     if !printing { part = expr::own(part, pos, scratch); }
     if part.error != "" { return fail(part.error, part.at); }
