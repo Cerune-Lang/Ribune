@@ -136,7 +136,7 @@ fn construct(text: string, start: i64, choice: products::Choice, borrow bindings
     kind: = choice.kind;
     mut pos: = lex::skip(text, open + 1);
     if choice.tag < 0 && lex::peek(text, pos) == 125 { return fail("empty-constructor", open); }
-    fields: = products::members(types[kind], choice.tag);
+    fields: = products::members(borrow types, kind, choice.tag);
     mut set: = array_repeat::<bool>(false, array_len(fields));
     mut code: = m::no_code();
     next: = scratch + types[kind].words;
@@ -166,7 +166,7 @@ fn construct(text: string, start: i64, choice: products::Choice, borrow bindings
         pos = lex::skip(text, pos + 2);
         item: = expression(text, pos, borrow bindings, borrow headers, source, borrow imports, borrow types,
             1, next, depth + 1, true, false);
-        if item.error != "" { return item; }
+        if item.error != "" { return fail(item.error, item.at); }
         if item.kind != kind { return fail("update-type", pos); }
         code = store(item, scratch, types[kind].words, pos, item.at);
         if array_len(code) > 256 { return fail("instruction-limit", pos); }
@@ -189,7 +189,7 @@ fn construct(text: string, start: i64, choice: products::Choice, borrow bindings
         f: = fields[id];
         item: = resolve(expression(text, pos, borrow bindings, borrow headers, source, borrow imports, borrow types,
             1, next, depth + 1, true, f.kind == m::BYTE), f.kind);
-        if item.error != "" { return item; }
+        if item.error != "" { return fail(item.error, item.at); }
         if item.kind != f.kind { return fail("field-type", pos); }
         saved: = store(item, scratch + f.offset, m::words(borrow types, f.kind), at, item.at);
         if array_len(code) + array_len(saved) > 256 { return fail("instruction-limit", pos); }
@@ -265,7 +265,7 @@ fn copy_range(text: string, start: i64, open: i64, borrow bindings: [m::Binding]
         if lex::peek(text, from) == 41 { return fail("argument-count", from); }
         arg: = expression(text, from, borrow bindings, borrow headers, source, borrow imports,
             borrow types, 1, scratch + i, depth + 1, true, false);
-        if arg.error != "" { return arg; }
+        if arg.error != "" { return fail(arg.error, arg.at); }
         if i == 0 {
             if arg.kind != m::BYTES { return fail("expected-byte-array", from); }
         } else if arg.kind != m::NUMBER && arg.kind != m::INT { return fail("expected-i64", from); }
@@ -300,7 +300,7 @@ fn call(text: string, start: i64, open: i64, path: modules::Name, borrow binding
         mut arg: = expression(text, from, borrow bindings, borrow headers, source, borrow imports,
             borrow types, 1, scratch, depth + 1, true, repeat);
         if repeat { arg = resolve(arg, m::BYTE); }
-        if arg.error != "" { return arg; }
+        if arg.error != "" { return fail(arg.error, arg.at); }
         mut close: = lex::skip(text, arg.at);
         if pair {
             if scratch >= 256 { return fail("frame-limit", start); }
@@ -312,17 +312,20 @@ fn call(text: string, start: i64, open: i64, path: modules::Name, borrow binding
             if lex::peek(text, second) == 41 { return fail("argument-count", second); }
             right: = expression(text, second, borrow bindings, borrow headers, source, borrow imports,
                 borrow types, 1, scratch + 1, depth + 1, true, false);
-            if right.error != "" { return right; }
+            if right.error != "" { return fail(right.error, right.at); }
             if repeat {
                 if right.kind != m::INT && right.kind != m::NUMBER { return fail("expected-i64", second); }
             } else if right.kind != m::TEXT { return fail("expected-string", second); }
             close = lex::skip(text, right.at);
             if lex::peek(text, close) == 44 { close = lex::skip(text, close + 1); }
             if lex::peek(text, close) != 41 { return fail("argument-count", close); }
+            mut action: = ir::Action::Concat { slot: scratch };
+            mut result: = m::TEXT;
             if repeat {
-                return combine(arg, right, start, close + 1, scratch, ir::Action::RepeatBytes { slot: scratch }, m::BYTES);
+                action = ir::Action::RepeatBytes { slot: scratch };
+                result = m::BYTES;
             }
-            return combine(arg, right, start, close + 1, scratch, ir::Action::Concat { slot: scratch }, m::TEXT);
+            return combine(arg, borrow right.code, right.slots, start, close + 1, scratch, action, result);
         }
         if lex::peek(text, close) == 44 { close = lex::skip(text, close + 1); }
         if lex::peek(text, close) != 41 { return fail("argument-count", close); }
@@ -346,7 +349,7 @@ fn call(text: string, start: i64, open: i64, path: modules::Name, borrow binding
         dest: = scratch + param.slot;
         arg: = own(resolve(expression(text, pos, borrow bindings, borrow headers, source, borrow imports,
             borrow types, 1, dest, depth + 1, true, param.kind == m::BYTE), param.kind), pos, dest);
-        if arg.error != "" { return arg; }
+        if arg.error != "" { return fail(arg.error, arg.at); }
         if arg.kind != param.kind { return fail("argument-type", pos); }
         saved: = store(arg, dest, m::words(borrow types, arg.kind), pos, arg.at);
         if array_len(code) + array_len(saved) + 1 > 256 { return fail("instruction-limit", pos); }
@@ -422,7 +425,7 @@ fn operand(text: string, start: i64, borrow bindings: [m::Binding], borrow heade
         if negate { rank = 7; }
         item: = expression(text, lex::skip(text, start + 1), borrow bindings, borrow headers, source,
             borrow imports, borrow types, rank, scratch, depth + 1, !negate || allow_construct, !negate && byte_context);
-        if item.error != "" { return item; }
+        if item.error != "" { return fail(item.error, item.at); }
         return prefix(text, start, item, c);
     }
     mut pos: = start;
@@ -513,13 +516,14 @@ fn project(text: string, start: i64, base: Expr, borrow types: [m::Definition]) 
 }
 
 // Hold the left operand in scratch while the right operand runs.
-fn combine(left: Expr, right: Expr, start: i64, end: i64, scratch: i64, action: ir::Action, kind: i64) -> Expr {
+fn combine(left: Expr, borrow right: [ir::Instruction], right_slots: i64,
+        start: i64, end: i64, scratch: i64, action: ir::Action, kind: i64) -> Expr {
     mut code: = array_append(left.code, save(scratch, start, left.at));
-    if array_len(code) + array_len(right.code) + 1 > 256 { return fail("instruction-limit", start); }
-    for (inst: ir::Instruction in borrow right.code) { code = array_append(code, inst); }
+    if array_len(code) + array_len(right) + 1 > 256 { return fail("instruction-limit", start); }
+    for (inst: ir::Instruction in borrow right) { code = array_append(code, inst); }
     mut slots: = scratch + 1;
     if slots < left.slots { slots = left.slots; }
-    if slots < right.slots { slots = right.slots; }
+    if slots < right_slots { slots = right_slots; }
     code = array_append(code, op(action, start, end));
     return Expr { ..left, kind: kind, code: code, at: end, slots: slots, plain: false, byte_hint: kind == m::BYTE };
 }
@@ -529,7 +533,7 @@ fn combine(left: Expr, right: Expr, start: i64, end: i64, scratch: i64, action: 
 fn postfix(text: string, start: i64, base: Expr, borrow bindings: [m::Binding], borrow headers: [m::Header],
         source: i64, borrow imports: [m::Import], borrow types: [m::Definition], scratch: i64, depth: i64) -> Expr {
     left: = project(text, start, base, borrow types);
-    if left.error != "" { return left; }
+    if left.error != "" { return fail(left.error, left.at); }
     at: = lex::skip(text, left.at);
     if lex::peek(text, at) != 91 { return left; }
     if left.kind != m::TEXT && left.kind != m::BYTES { return fail("expected-indexable", at); }
@@ -537,19 +541,19 @@ fn postfix(text: string, start: i64, base: Expr, borrow bindings: [m::Binding], 
     first: = lex::skip(text, at + 1);
     index: = expression(text, first, borrow bindings, borrow headers, source, borrow imports,
         borrow types, 1, scratch + 1, depth + 1, true, false);
-    if index.error != "" { return index; }
+    if index.error != "" { return fail(index.error, index.at); }
     if index.kind != m::INT && index.kind != m::NUMBER { return fail("expected-i64", first); }
     close: = lex::skip(text, index.at);
     if lex::peek(text, close) != 93 { return fail("expected-close-bracket", close); }
     next: = lex::skip(text, close + 1);
     if lex::peek(text, next) == 91 { return fail("expected-indexable", next); }
+    mut read: = ir::Action::ByteAt { slot: scratch };
     if left.kind == m::BYTES {
-        read: = ir::Action::IndexBytes { slot: scratch, read: true };
-        return combine(left, index, start, close + 1, scratch, read, m::BYTE);
+        read = ir::Action::IndexBytes { slot: scratch, read: true };
     }
+    byte: = combine(left, borrow index.code, index.slots, start, close + 1, scratch, read, m::BYTE);
+    if byte.error != "" || left.kind == m::BYTES { return byte; }
     // A missing string byte gives -1 internally. Conversion owns the diagnostic span.
-    byte: = combine(left, index, start, close + 1, scratch, ir::Action::ByteAt { slot: scratch }, m::BYTE);
-    if byte.error != "" { return byte; }
     if array_len(byte.code) >= 256 { return fail("instruction-limit", start); }
     check: = op(ir::Action::ToByte { arithmetic: false }, start, close + 1);
     return Expr { ..byte, code: array_append(byte.code, check) };
@@ -560,24 +564,25 @@ pub fn parse(text: string, start: i64, borrow bindings: [m::Binding], borrow hea
         scratch: i64, allow_construct: bool, byte_context: bool) -> Expr {
     first: = expression(text, start, borrow bindings, borrow headers, source, borrow imports,
         borrow types, 1, scratch, 0, allow_construct, byte_context);
-    if byte_context || (first.error != "operand-type" && first.error != "arm-type") { return first; }
-
     // A suffix near the end can type a match inside parentheses on the left.
-    // Try once at the expression entry only. Nested parsing calls expression
-    // directly. No emitted instruction runs during either type check.
-    typed: = expression(text, start, borrow bindings, borrow headers, source, borrow imports,
-        borrow types, 5, scratch, 0, allow_construct, true);
-    if typed.error != "" || typed.kind != m::BYTE { return first; }
-    at: = lex::skip(text, typed.at);
-    operator: = ops::spelling(lex::peek(text, at), lex::peek(text, at + 1));
-    rank: = ops::precedence(operator);
-    // For a comparison, both operands must type-check on their own before
-    // the other side can give an otherwise valid expression its byte type.
-    comparison: = (rank == 3 || rank == 4) && first.error == "operand-type" && first.at == at;
-    if !typed.byte_hint && !comparison { return first; }
-    if rank < 1 { return typed; }
-    return chain(text, start, typed, at, operator, borrow bindings, borrow headers, source,
-        borrow imports, borrow types, 1, scratch, 0, allow_construct, false);
+    // Retry only at the expression entry. Parsing never executes the instructions.
+    if !byte_context && (first.error == "operand-type" || first.error == "arm-type") {
+        typed: = expression(text, start, borrow bindings, borrow headers, source, borrow imports,
+            borrow types, 5, scratch, 0, allow_construct, true);
+        if typed.error == "" && typed.kind == m::BYTE {
+            at: = lex::skip(text, typed.at);
+            operator: = ops::spelling(lex::peek(text, at), lex::peek(text, at + 1));
+            rank: = ops::precedence(operator);
+            // A comparison can supply the type only if its operands checked independently.
+            comparison: = (rank == 3 || rank == 4) && first.error == "operand-type" && first.at == at;
+            if typed.byte_hint || comparison {
+                if rank < 1 { return typed; }
+                return chain(text, start, typed, at, operator, borrow bindings, borrow headers, source,
+                    borrow imports, borrow types, 1, scratch, 0, allow_construct, false);
+            }
+        }
+    }
+    return first;
 }
 
 fn expression(text: string, start: i64, borrow bindings: [m::Binding], borrow headers: [m::Header],
@@ -586,10 +591,10 @@ fn expression(text: string, start: i64, borrow bindings: [m::Binding], borrow he
     if depth > 24 { return fail("expression-depth", start); }
     base: = operand(text, start, borrow bindings, borrow headers, source, borrow imports,
         borrow types, scratch, depth, allow_construct, byte_context);
-    if base.error != "" { return base; }
+    if base.error != "" { return fail(base.error, base.at); }
     left: = postfix(text, start, base, borrow bindings, borrow headers, source, borrow imports,
         borrow types, scratch, depth);
-    if left.error != "" { return left; }
+    if left.error != "" { return fail(left.error, left.at); }
     at: = lex::skip(text, left.at);
     operator: = ops::spelling(lex::peek(text, at), lex::peek(text, at + 1));
     if ops::precedence(operator) < minimum { return left; }
@@ -623,14 +628,14 @@ fn chain(text: string, start: i64, first: Expr, first_at: i64, first_op: string,
         right_byte: = rank >= 5 && (hint || byte_context);
         mut raw: = expression(text, from, borrow bindings, borrow headers, source, borrow imports,
             borrow types, rank + 1, scratch + 1, depth + 1, allow_construct, right_byte);
-        if raw.error != "" { return raw; }
+        if raw.error != "" { return fail(raw.error, raw.at); }
         if depth == 0 && (rank == 3 || rank == 4) && kind == m::BYTE && raw.kind == m::INT {
             candidate: = expression(text, from, borrow bindings, borrow headers, source, borrow imports,
                 borrow types, rank + 1, scratch + 1, depth + 1, allow_construct, true);
             if candidate.error == "" && candidate.kind == m::BYTE { raw = candidate; }
         }
         right: = resolve(raw, kind);
-        if right.error != "" { return right; }
+        if right.error != "" { return fail(right.error, right.at); }
         hint = rank >= 5 && (hint || right.byte_hint);
         if hint { needs_hint = -1; }
         // A later suffix in the same chain can still type an earlier literal.
@@ -643,7 +648,7 @@ fn chain(text: string, start: i64, first: Expr, first_at: i64, first_op: string,
         if kind == m::NUMBER && right.kind != m::NUMBER {
             if right.kind == m::BYTE {
                 typed: = resolve(Expr { ..first, wide_at: wide, code: code }, m::BYTE);
-                if typed.error != "" { return typed; }
+                if typed.error != "" { return fail(typed.error, typed.at); }
                 code = typed.code;
                 array_reserve(code, 256);
                 kind = m::BYTE;
@@ -707,7 +712,7 @@ pub fn subject(text: string, start: i64, borrow bindings: [m::Binding], borrow h
     from: = lex::skip(text, start + 5);
     value: = expression(text, from, borrow bindings, borrow headers, source, borrow imports, borrow types,
         1, scratch, depth, false, false);
-    if value.error != "" { return value; }
+    if value.error != "" { return fail(value.error, value.at); }
     if value.kind < 0 || array_len(types[value.kind].variants) == 0 { return fail("expected-enum", from); }
     open: = lex::skip(text, value.at);
     if lex::peek(text, open) != 123 { return fail("expected-block", open); }
@@ -721,10 +726,11 @@ pub fn subject(text: string, start: i64, borrow bindings: [m::Binding], borrow h
 }
 
 // Keep instructions with owned data out of the frames that parse nested guards.
-fn guard_code(before: [ir::Instruction], guard: Expr, start: i64, from: i64) -> [ir::Instruction] {
+fn guard_code(before: [ir::Instruction], borrow guard: [ir::Instruction],
+        guard_at: i64, start: i64, from: i64) -> [ir::Instruction] {
     mut code: = before;
-    for (op: ir::Instruction in borrow guard.code) { code = array_append(code, op); }
-    return array_append(code, m::jump(ir::Test::Zero {}, ir::Label::Otherwise {}, start, from, guard.at));
+    for (op: ir::Instruction in borrow guard) { code = array_append(code, op); }
+    return array_append(code, m::jump(ir::Test::Zero {}, ir::Label::Otherwise {}, start, from, guard_at));
 }
 
 pub fn arm(text: string, start: i64, state: patterns::State, borrow bindings: [m::Binding],
@@ -742,7 +748,7 @@ pub fn arm(text: string, start: i64, state: patterns::State, borrow bindings: [m
         if guard.error != "" { return patterns::fail(guard.error, guard.at); }
         if guard.kind != m::BOOL { return patterns::fail("expected-bool", from); }
         if array_len(code) + array_len(guard.code) + 1 > 256 { return patterns::fail("instruction-limit", from); }
-        code = guard_code(code, guard, start, from);
+        code = guard_code(code, borrow guard.code, guard.at, start, from);
         slots = guard.slots;
         pos = lex::skip(text, guard.at);
     }
@@ -780,7 +786,7 @@ fn match_value(text: string, start: i64, borrow bindings: [m::Binding], borrow h
         source: i64, borrow imports: [m::Import], borrow types: [m::Definition],
         scratch: i64, depth: i64, byte_context: bool) -> Expr {
     mut value: = subject(text, start, borrow bindings, borrow headers, source, borrow imports, borrow types, scratch, depth);
-    if value.error != "" { return value; }
+    if value.error != "" { return fail(value.error, value.at); }
     mut state: = patterns::begin(value.kind, scratch, array_len(types[value.kind].variants));
     next: = scratch + types[value.kind].words;
     mut slots: = value.slots;
@@ -791,14 +797,14 @@ fn match_value(text: string, start: i64, borrow bindings: [m::Binding], borrow h
         if branch.error != "" { return fail(branch.error, branch.at); }
         if slots < branch.slots { slots = branch.slots; }
         value = extend(value, borrow branch.code);
-        if value.error != "" { return value; }
+        if value.error != "" { return fail(value.error, value.at); }
         // Resolve each result before joining paths. An outer u8 only applies
         // to the result, never to computations in the subject or the guard.
         mut expected: = kind;
         if byte_context { expected = m::BYTE; }
         item: = own(resolve(expression(text, branch.at, borrow branch.names, borrow headers, source, borrow imports, borrow types,
             1, next, depth, true, expected == m::BYTE), expected), branch.at, next);
-        if item.error != "" { return item; }
+        if item.error != "" { return fail(item.error, item.at); }
         if pos == value.at { kind = item.kind; }
         if item.kind != kind { return fail("arm-type", branch.at); }
         if slots < item.slots { slots = item.slots; }
@@ -806,7 +812,7 @@ fn match_value(text: string, start: i64, borrow bindings: [m::Binding], borrow h
         if kind >= 0 && slots < scratch + words { slots = scratch + words; }
         result: = complete_arm(item, start, pos, branch.at, scratch, words);
         value = extend(value, borrow result);
-        if value.error != "" { return value; }
+        if value.error != "" { return fail(value.error, value.at); }
         state = branch.state;
         pos = lex::skip(text, item.at);
         if lex::peek(text, pos) == 125 { break; }

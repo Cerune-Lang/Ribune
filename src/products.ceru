@@ -140,10 +140,10 @@ pub fn choice(text: string, start: i64, path: modules::Name, source: i64, borrow
     return Choice { ..result, at: pos };
 }
 
-pub fn members(t: m::Definition, id: i64) -> [m::Field] {
-    if id < 0 { return t.fields; }
-    v: = t.variants[id];
-    return array_copy_range(t.fields, v.first, v.limit);
+pub fn members(borrow types: [m::Definition], kind: i64, id: i64) -> [m::Field] {
+    if id < 0 { return types[kind].fields; }
+    v: = types[kind].variants[id];
+    return array_copy_range(types[kind].fields, v.first, v.limit);
 }
 
 // Collect names across all files before reading field types. A declaration
