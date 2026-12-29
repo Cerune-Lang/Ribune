@@ -159,20 +159,22 @@ fn call_at(borrow code: [u8], at: i64, first: i64, argc: i64, windows: bool) -> 
 }
 
 // Map the source relation independently of the assembly spelling.
-fn condition(relation: ir::Relation) -> isa::Condition {
+fn comparison_end(borrow code: [u8], at: i64, input: ir::Operand, relation: ir::Relation) -> i64 {
+    mut condition: = isa::Condition::Equal {};
     match relation {
-        ir::Relation::Equal {} => { return isa::Condition::Equal {}; },
-        ir::Relation::NotEqual {} => { return isa::Condition::NotEqual {}; },
-        ir::Relation::Less {} => { return isa::Condition::Less {}; },
-        ir::Relation::LessEqual {} => { return isa::Condition::LessEqual {}; },
-        ir::Relation::Greater {} => { return isa::Condition::Greater {}; },
-        ir::Relation::GreaterEqual {} => { return isa::Condition::GreaterEqual {}; },
+        ir::Relation::Equal {} => {},
+        ir::Relation::NotEqual {} => { condition = isa::Condition::NotEqual {}; },
+        ir::Relation::Less {} => { condition = isa::Condition::Less {}; },
+        ir::Relation::LessEqual {} => { condition = isa::Condition::LessEqual {}; },
+        ir::Relation::Greater {} => { condition = isa::Condition::Greater {}; },
+        ir::Relation::GreaterEqual {} => { condition = isa::Condition::GreaterEqual {}; },
+        ir::Relation::TextEqual {} => { return -1; },
+        ir::Relation::TextNotEqual {} => { return -1; },
     }
-}
-
-fn set_at(borrow code: [u8], at: i64, input: ir::Operand) -> i64 {
     next: = instruction(borrow code, at, load(input, 10u8));
-    return instruction(borrow code, next, isa::Instruction::Cmp64 { src: 10u8, dst: 0u8 });
+    pos: = instruction(borrow code, next, isa::Instruction::Cmp64 { src: 10u8, dst: 0u8 });
+    widen: = instruction(borrow code, pos, isa::Instruction::Set8 { condition: condition, dst: 0u8 });
+    return instruction(borrow code, widen, isa::Instruction::Movzx8To64 { src: 0u8, dst: 0u8 });
 }
 
 fn branch_end(borrow code: [u8], at: i64, target: i64, test: ir::Test) -> i64 {
@@ -210,10 +212,8 @@ fn operation_end(op: ir::Instruction, borrow code: [u8], at: i64, target: i64, f
             return instruction(borrow code, at, store);
         },
         ir::Action::Compare { relation: relation, input: input } => {
-            pos: = set_at(borrow code, at, input);
-            widen: = instruction(borrow code, pos, isa::Instruction::Set8 { condition: condition(relation), dst: 0u8 });
             if target != 0 || failure != 0 { return -1; }
-            return instruction(borrow code, widen, isa::Instruction::Movzx8To64 { src: 0u8, dst: 0u8 });
+            return comparison_end(borrow code, at, input, relation);
         },
         ir::Action::Jump { test: test, label: label, site: site } => {
             if failure != 0 { return -1; }
@@ -235,7 +235,6 @@ fn operation_end(op: ir::Instruction, borrow code: [u8], at: i64, target: i64, f
         ir::Action::ToByte { arithmetic: _ } => { return -1; },
         ir::Action::Widen {} => { return -1; },
         ir::Action::Negate {} => { return -1; },
-        ir::Action::TextEqual { input: _, invert: _ } => { return -1; },
         ir::Action::PrintText {} => { return -1; },
         ir::Action::PrintBool {} => {
             return call_end(borrow code, at, target, 0u8, failure);

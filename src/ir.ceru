@@ -5,7 +5,8 @@ pub enum Operand {
 
 pub enum Label { Head, Step, Leave, Otherwise, Short }
 pub enum Test { Always, Zero, Nonzero }
-pub enum Relation { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual }
+// Compare stores its right operand once for both scalar and string comparisons.
+pub enum Relation { Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual, TextEqual, TextNotEqual }
 
 pub enum Arithmetic { Add, Subtract, Multiply, Divide, Remainder }
 
@@ -30,7 +31,6 @@ pub enum Action {
     ToByte { arithmetic: bool },
     Widen,
     Negate,
-    TextEqual { input: Operand, invert: bool },
     PrintText,
     PrintBool,
     Return { first: i64 },
@@ -70,7 +70,6 @@ pub fn effect(action: Action) -> Effect {
         Action::ToByte { arithmetic: _ } => {},
         Action::Widen {} => {},
         Action::Negate {} => {},
-        Action::TextEqual { input: _, invert: _ } => {},
         Action::PrintText {} => {},
         Action::PrintBool {} => {},
         Action::Print {} => {},

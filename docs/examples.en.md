@@ -364,7 +364,9 @@ Include one unguarded arm for each variant. Use `red: _` to ignore a field. All 
 
 [Ribuné’s instructions](../src/ir.ceru) use `Calculate` for addition, subtraction, multiplication, division and remainder. To multiply the current value by 4, the instruction pairs `Arithmetic::Multiply` with an `Operand::Literal` holding `4`. Passing a comparison such as `Relation::Equal` as the operator produces a type diagnostic at that argument.
 
-[The recompilation test](../tests/compile.ceru) asks Ribuné to read this file and compile its own `callee` function, which finds calls among 24 kinds of instruction. Running the result returns the function number for `Call` and `-1` for `Load`, `Calculate`, `Print` and `Concat`.
+The `Compare` instruction stores the right operand in `input` and the comparison to perform in `relation`. For example, `n == 4` uses `Relation::Equal`, `name == "港"` uses `Relation::TextEqual`, and `name != "港"` uses `Relation::TextNotEqual`. Sharing the operand field lets Cerune v0.11.0 generate less code to copy each instruction when building Ribuné. The resulting object fits within the limit of one million symbols including origin labels.
+
+[The recompilation test](../tests/compile.ceru) asks Ribuné to read this file and compile its own `callee` function, which finds calls among 23 kinds of instruction. Running the result returns the function number for `Call` and `-1` for `Load`, `Calculate`, `Print` and `Concat`.
 
 ## Compile functions from Ribuné itself
 

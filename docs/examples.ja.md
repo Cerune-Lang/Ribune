@@ -366,7 +366,9 @@ print(2u8 == (match x { E::A {} => 1 }) + 1u8);
 
 [Ribuné の命令](../src/ir.ceru)では、加減乗除と剰余を `Calculate` で表します。たとえば「今の値に 4 を掛ける」命令には、演算の種類 `Arithmetic::Multiply` と右辺 `Operand::Literal` の値 `4` を記録します。比較に使う `Relation::Equal` を演算の欄に渡すと、その位置で型の誤りを検出できます。
 
-[再コンパイルの試験](../tests/compile.ceru)では、Ribuné 自身がこのファイルを読み、24種類の命令から関数呼出しを見つける `callee` をコンパイルします。実行すると `Call` では呼出し先の番号が、`Load`、`Calculate`、`Print`、`Concat` では `-1` が返ります。
+比較命令 `Compare` は、右辺を `input` に、比較方法を `relation` に記録します。例えば `n == 4` では `Relation::Equal`、`name == "港"` では `Relation::TextEqual`、`name != "港"` では `Relation::TextNotEqual` を使います。整数と文字列で右辺の欄を共用すると、Cerune v0.11.0 で Ribuné を組み立てるときに命令をコピーする処理が短くなり、出自の名前を含むシンボル数が100万件の上限に収まります。
+
+[再コンパイルの試験](../tests/compile.ceru)では、Ribuné 自身がこのファイルを読み、23種類の命令から関数呼出しを見つける `callee` をコンパイルします。実行すると `Call` では呼出し先の番号が、`Load`、`Calculate`、`Print`、`Concat` では `-1` が返ります。
 
 ## 自分の計算式をコンパイルする
 

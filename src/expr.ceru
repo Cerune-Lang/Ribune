@@ -100,7 +100,11 @@ fn arithmetic(operator: string) -> ir::Arithmetic {
     return ir::Arithmetic::Remainder {};
 }
 
-fn relation(operator: string) -> ir::Relation {
+fn relation(operator: string, kind: i64) -> ir::Relation {
+    if kind == m::TEXT {
+        if operator == "!=" { return ir::Relation::TextNotEqual {}; }
+        return ir::Relation::TextEqual {};
+    }
     if operator == "==" { return ir::Relation::Equal {}; }
     if operator == "!=" { return ir::Relation::NotEqual {}; }
     if operator == "<" { return ir::Relation::Less {}; }
@@ -110,8 +114,7 @@ fn relation(operator: string) -> ir::Relation {
 }
 
 fn binary(operator: string, rank: i64, kind: i64, input: ir::Operand) -> ir::Action {
-    if kind == m::TEXT { return ir::Action::TextEqual { input: input, invert: operator == "!=" }; }
-    if rank <= 4 { return ir::Action::Compare { relation: relation(operator), input: input }; }
+    if rank <= 4 { return ir::Action::Compare { relation: relation(operator, kind), input: input }; }
     return ir::Action::Calculate { operator: arithmetic(operator), input: input };
 }
 
