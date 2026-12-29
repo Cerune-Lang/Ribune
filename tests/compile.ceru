@@ -603,7 +603,7 @@ fn main() -> void {
     if !enum_cases() { return; }
     if !check_limits() || !call_limits() || !product_limits() || !module_cases() || !product_cases() { return; }
     if !check("harbour", "// 灯台から見える船の数\nprint(15 + 5 - 3);\nprint(9 - 12);\n", "7", "") { return; }
-    if !check("limits", "// .globl injected_label\nprint(0);print(9223372036854775807);print(0-9223372036854775807-1);", "8", "") { return; }
+    if !check("limits", "// .globl injected_label\nprint(0);print(9223372036854775807);print(0-9223372036854775807-1);print(-(9223372036854775808)+1);", "11", "") { return; }
     if !check("overflow", "print(7);\nprint(9223372036854775807 + 1);\n", "5", "") { return; }
     if !check("underflow", "// 波\r\nprint(12);\r\nprint(0-9223372036854775807-2);print(99);", "8", "") { return; }
     // Slot 12 starts at rsp+128, the first slot requiring a four-byte displacement.

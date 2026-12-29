@@ -371,7 +371,7 @@ The first `continue;` spans bytes `138..147` with LF line endings. Look it up in
 
 ## Current input and output limits
 
-- The compiler reads `input.ceru` (UTF-8, up to 16 KiB) and creates a new `program.s` (up to 128 KiB). Decimal integer literals can have type `i64` or `u8`. Operations and branch labels count towards the combined limit of 256 instructions across the top level and all functions. Names start with an ASCII letter or `_` and may include digits after the first character.
+- The compiler reads `input.ceru` (UTF-8, up to 16 KiB) and creates a new `program.s` (up to 128 KiB). Decimal integer literals can have type `i64` or `u8`. The [parser tests](../tests/parser.ceru) show how `-(9223372036854775808)` gives the minimum `i64`, while `-(9223372036854775808 + 0)` requires a positive operand above the `i64` maximum. Operations and branch labels count towards the combined limit of 256 instructions across the top level and all functions. Names start with an ASCII letter or `_` and may include digits after the first character.
 - Fields of a `type` or `enum` can contain `i64`, `u8`, `bool`, `string` and other named types. Re-exporting the same definition preserves its identity. Two definitions with identical names and fields still denote distinct types. Named types in public signatures must also be public. Each named type and the combined arguments, locals and temporaries of each function can occupy up to 256 eight-byte words.
 - Strings come from literals or `concat` and can pass through parameters, return values and fields. The string heap limit is currently fixed at 64 MiB.
 - Field defaults and comparison or display of whole values of named types remain future work. Compare or print individual fields such as `now.west.level` today.
