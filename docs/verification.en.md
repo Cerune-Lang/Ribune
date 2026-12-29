@@ -10,7 +10,7 @@ Compile identical source through several routes and compare the instructions and
 
 | Step | What it checks |
 | --- | --- |
-| [Parser tests](../tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` compares instruction counts, spans and errors on four routes. |
+| [Parser tests](../tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` compares instruction counts, spans and errors on four routes. [Find the input by output line](#find-the-input-by-output-line). |
 | [Registration](../tests/configure.ceru) | Lists executables, working directories, timeouts and output limits for each phase. |
 | [Instruction comparison](../tests/compile.ceru) | Run two Native builds of Ribuné and the v0.11.0 HIR, MIR, SSA and VM executors. Compare all assembly for 83 programs and diagnostics for 179 rejected inputs. Check that both builds refuse to overwrite an existing file. |
 | Clang | Assembles and links the output of the native Ribuné compiler. It provides an independent reference for future Cerune tools. |
@@ -30,6 +30,25 @@ The input tests also feed nested type constructors and `match` expressions direc
 The guard in `E::A{} if … => true` can itself contain a `match`. The test generates 244 instructions at 15 levels. At 24 levels it exceeds the 256-instruction limit at byte 796. At 25 levels it reaches the expression depth limit first, while parsing the inner guard at byte 463.
 
 Check the reason for stopping too. The [input test](../tests/compile.ceru) builds a 967-byte expression with 24 levels. Windows exit code `0xc00000fd` means the stage 1 process exhausted its stack before Ribuné could report the offending byte. The [expression parser](../src/expr.ceru) handles calls and constructors first. Only a name lookup calls `reference`, so the temporaries for that lookup occupy a frame only when needed.
+
+### Find the input by output line
+
+In [Cerune.test.toml](../Cerune.test.toml), `stdout` under `[tests.parser.expect]` holds all 96 expected lines. To support both Cerune v0.11.0 and v0.12.0, we use a multiline string with an LF after every line, including the last.
+
+In development builds of Cerune, `project test` reports the first differing output line, counting from 1. Use the table to find the input in [`tests/parser.ceru`](../tests/parser.ceru). For example, `line 65` comes from the second pass through the loop over the bindings in `vars`. The expected value of `binding.mutable` for `_a2` is `false`.
+
+| Output lines | Inputs to check |
+| --- | --- |
+| 1–11 | [`byte_comparisons`](../tests/parser.ceru#L4-L19), [`array_repeat`, function names and calls](../tests/parser.ceru#L55-L68) |
+| 12–37 | [`match` expressions, `u8` arithmetic and comparisons using `choice` and `pair`](../tests/parser.ceru#L69-L96) |
+| 38–46 | [Minimum `i64` and parenthesis depth](../tests/parser.ceru#L97-L109) |
+| 47–55 | [`main` declarations and `return`](../tests/parser.ceru#L110-L122) |
+| 56–66 | [Instruction count and spans for `print(15+5-3)`, instruction count and bindings `let` and `_a2` in `vars`](../tests/parser.ceru#L123-L134) |
+| 67–72 | [Missing operand or semicolon, out-of-range literal and unknown name](../tests/parser.ceru#L135-L141) |
+| 73–83 | [Nested calls and parentheses, recursion and the slots for three bindings named `n`](../tests/parser.ceru#L142-L156) |
+| 84–90 | [`if` depth, `break` outside a loop, type errors and missing `return`](../tests/parser.ceru#L157-L166) |
+| 91–95 | [Nested and unclosed comments](../tests/parser.ceru#L168-L176) |
+| 96 | [Constant declarations and references in `scalar_constants`](../tests/parser.ceru#L26-L52) |
 
 ### Check function order and measure parsing time
 

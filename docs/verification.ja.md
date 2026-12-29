@@ -10,7 +10,7 @@
 
 | 担当 | 検査すること |
 | --- | --- |
-| [パーサーのテスト](../tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` で命令数・位置・エラーを4経路で照合 |
+| [パーサーのテスト](../tests/parser.ceru) | `cerune project test --manifest Cerune.toml --tests Cerune.test.toml --allow-read .` で命令数・位置・エラーを4経路で照合。[出力行から入力を探す](#出力行から入力を探す) |
 | [実行先の登録](../tests/configure.ceru) | 生成と実行に必要なコマンド、作業場所、時間と出力量の上限を指定 |
 | [命令の比較](../tests/compile.ceru) | Cerune v0.11.0 と v0.12.0 から作った2つの Native 版 Ribuné と、v0.11.0 の HIR・MIR・SSA・VM に同じ入力を渡します。83本のアセンブリ全文、179例の拒否理由と位置、既存ファイルへの上書き拒否を確認します。 |
 | Clang | Native 版 Ribuné が出力した命令を組み立ててリンク。今後の Cerune 製ツールと比較する基準 |
@@ -30,6 +30,25 @@ CI は毎回新しいフォルダを使います。1回の起動で登録でき�
 条件付きの枝 `E::A{} if … => true` の条件にも `match` を書けます。試験では15段で244命令になります。24段では命令数が256を超えるため796バイト目、25段では内側の式を読む時点で深さが上限を超えるため463バイト目を報告します。
 
 ここでは終了理由まで確認します。[入力を作る試験](../tests/compile.ceru)で、24段の入力は967バイトです。Windows の第1世代で終了コード `0xc00000fd` が返った場合は、Ribuné が診断を出す前に物理スタックを使い切っています。[式の読取り](../src/expr.ceru)では、関数呼出しや値の組み立てを扱った後、名前を参照する場合だけ `reference` を呼びます。これにより、内側の式を読み進める間、外側の各段に名前検索用の一時変数を置く必要がなくなります。
+
+### 出力行から入力を探す
+
+[テスト設定](../Cerune.test.toml)の `[tests.parser.expect]` に、`parser` の期待出力96行を `stdout` として記載しています。Cerune v0.11.0 と v0.12.0 の両方で読めるよう、最終行を含む各行を LF で終えた複数行文字列を使います。
+
+開発版 Cerune の `project test` は、最初に違いが出た出力行を1から数えて示します。下の表で [`tests/parser.ceru`](../tests/parser.ceru) の入力を探します。例えば `line 65` は `vars` のループの2周目で、`_a2` に再代入できるかを示す `binding.mutable` の期待値は `false` です。
+
+| 出力行 | 確認する入力 |
+| --- | --- |
+| 1–11 | [`byte_comparisons`](../tests/parser.ceru#L4-L19)、[`array_repeat`、関数名と呼出し](../tests/parser.ceru#L55-L68) |
+| 12–37 | [`choice` と `pair` を使った `match` 式と `u8` の計算・比較](../tests/parser.ceru#L69-L96) |
+| 38–46 | [`i64` の最小値と括弧の深さ](../tests/parser.ceru#L97-L109) |
+| 47–55 | [`main` の宣言と `return`](../tests/parser.ceru#L110-L122) |
+| 56–66 | [`print(15+5-3)` の命令数と位置、`vars` の命令数と変数 `let`・`_a2`](../tests/parser.ceru#L123-L134) |
+| 67–72 | [式やセミコロンの欠落、数値の範囲、未定義の名前](../tests/parser.ceru#L135-L141) |
+| 73–83 | [関数呼出しと括弧の入れ子、再帰、3つの `n` の格納先](../tests/parser.ceru#L142-L156) |
+| 84–90 | [`if` の深さ、ループ外の `break`、型の誤り、`return` の欠落](../tests/parser.ceru#L157-L166) |
+| 91–95 | [コメントの入れ子や閉じ忘れ](../tests/parser.ceru#L168-L176) |
+| 96 | [`scalar_constants` の定数宣言と参照](../tests/parser.ceru#L26-L52) |
 
 ### 関数をまとめて読むときの順番と時間
 
