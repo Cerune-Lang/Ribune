@@ -153,6 +153,8 @@ fn check(name: string, source: string, instructions: string, reason: string) -> 
     }
     if name == "stack" && (!contains(native, "# rb type=0 file=2 ") ||
         !contains(native, "# rb field=destination byte=")) { return false; }
+    if name == "headers" && (!contains(native, "# rb function=126 name-bytes=3..4 file=2 source=tail.ceru\n") ||
+        !contains(native, "# rb function=127 name-bytes=36..37 file=2 source=tail.ceru\n")) { return false; }
     if name == "station" {
         if !contains(native, "# rb import file=3 byte=0 alias=sea target=2 source=tide.ceru\n") ||
             contains(native, "# rb function=5 ") { return false; }
@@ -236,6 +238,18 @@ fn source(dir: string, file: string) -> string {
 }
 
 fn module_cases() -> bool {
+    // 126 local functions and two in tail.ceru use all 256 instructions.
+    mut entry: = "import \"tail.ceru\" as tail;";
+    for (mut i: = 0; i < 126; i = i + 1) {
+        entry = concat(entry, concat("fn f", concat(x64::decimal(i), "(x:i64)->i64{return x;}")));
+    }
+    first: = "fn z()->i64{return 1;}/*港*/";
+    fs::write_new("tail.ceru", concat(first, "pub fn a()->i64{return 2;}"), 128);
+    if !check("headers", entry, "256", "") { return false; }
+    // The extra local function moves number 129 to the pub after the UTF-8 comment.
+    extra: = concat(entry, "fn extra()->i64{return 3;}");
+    if !check("extraheader", extra, "", "instruction-limit byte=29 source=tail.ceru") { return false; }
+
     for (name: string in ["tide.ceru", "tower.ceru"]) {
         library: = source("examples", name);
         if library == "" { return false; }
