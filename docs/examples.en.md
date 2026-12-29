@@ -309,9 +309,25 @@ match lamp {
 
 `print(n)` reads `7` from the saved value. The final `match` expression in the example reads the updated lamp and returns `false`. Look for `# rb variant=` in the assembly to find the declaration position and tag, and `# rb field=` to find each field offset.
 
-In `small: u8 = match lamp { Signal::Dark {} => 0, Signal::Light { level: _, red: _ } => 255 };` the destination gives each arm's result the type `u8`. A guard can still work with `i64` values. In the [executable test](../tests/compile.ceru) named `bytecontext` the guard checks `300 + 1 == 301` and the selected arm computes `2 + 3` as a byte.
+In `small: u8 = match lamp { Signal::Dark {} => 0, Signal::Light { level: _, red: _ } => 255 };` the destination gives each arm's result the type `u8`. A guard can still work with `i64` values. In the [example](../examples/byte_match.ceru), the guard checks `300 + 1 == 301` and the selected arm computes `2 + 3` as a byte.
 
-The result type of a `match` alone gives no type to a neighbouring integer. In `print((match lamp { Signal::Dark {} => 0, Signal::Light { level: _, red: _ } => 1 }) + 1u8);`, the final `1u8` gives the sum its type. Ribuné can look ahead this way once per expression at the start of a statement's value or condition. A top-level comparison first checks each side independently. Then a byte on one side can give the other side its type. Inside a function argument or a nested comparison, use explicit suffixes such as `0u8` and `1u8` in the arms.
+Ribuné checks each side of a comparison independently. If one side has type `u8`, it checks whether the integer results of a `match` on the other side can also use `u8`. This works inside parentheses and function arguments.
+
+```cerune
+enum E { A }
+fn accepts(value: bool) -> bool { return value; }
+x: = E::A {};
+print((1u8 == match x { E::A {} => 1 }));
+print((match x { E::A {} => 1 } == 1u8));
+print(accepts(1u8 < match x { E::A {} => 2 }));
+print(2u8 == (match x { E::A {} => 1 }) + 1u8);
+```
+
+All four lines print `true`. In the final line, the `u8` suffix on the last `1` also gives the `1` in the arm its type. When a `match` returns `u8`, give a neighbouring integer its type with a suffix or a `u8` destination.
+
+In [`byte_match.ceru`](../examples/byte_match.ceru), the last `match` reads its input from `sample()`. Its output includes the `7` from that call exactly once.
+
+In the first comparison, changing the arm to `1i64` gives `operand-type` at `==`. Using `256u8` gives `literal-out-of-range` at the first digit.
 
 Include one unguarded arm for each variant. Use `red: _` to ignore a field. All arms of a `match` expression must yield the same type.
 

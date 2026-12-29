@@ -1,0 +1,33 @@
+enum Signal {
+    Level { value: i64 },
+}
+
+fn identity(n: u8) -> u8 { return n; }
+
+fn small(signal: Signal) -> u8 {
+    return match signal { Signal::Level { value: _ } => 255 };
+}
+
+fn accepts(value: bool) -> bool { return value; }
+
+fn sample() -> Signal {
+    print(7);
+    return Signal::Level { value: 300 };
+}
+
+print(identity(200));
+signal: = Signal::Level { value: 300 };
+n: u8 = match signal {
+    Signal::Level { value: v } if v + 1 == 301 => 2 + 3,
+    Signal::Level { value: _ } => 0,
+};
+print(n);
+mut bytes: = array_repeat::<u8>(0, 1);
+bytes[match signal { Signal::Level { value: _ } => 0 }] = match signal { Signal::Level { value: _ } => 9 };
+print(small(signal));
+print(bytes[0]);
+
+print((1u8 == match signal { Signal::Level { value: _ } => 1 }));
+print((match signal { Signal::Level { value: _ } => 1 } == 1u8));
+print(accepts(1u8 < match signal { Signal::Level { value: _ } => 2 }));
+print(2u8 == (match sample() { Signal::Level { value: _ } => 1 }) + 1u8);
